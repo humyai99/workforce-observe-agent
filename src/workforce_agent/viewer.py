@@ -71,7 +71,11 @@ def format_report(summary: dict) -> str:
 
 
 def find_event_files(event_dir: Path) -> list[Path]:
-    return sorted(event_dir.glob("events_*.jsonl")) if event_dir.exists() else []
+    if not event_dir.exists():
+        return []
+    # include .uploaded files (renamed after a successful upload) so the
+    # viewer still shows data that has already been sent to the server
+    return sorted(event_dir.glob("events_*.jsonl*"))
 
 
 def main(argv: list[str] | None = None) -> int:

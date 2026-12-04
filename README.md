@@ -63,6 +63,35 @@ workforce-agent consent --revoke
 - **Retention** — ไฟล์ event เก่ากว่า `retention_days` ถูกลบอัตโนมัติ (`prune`)
 - **Local-first** — ค่าเริ่มต้นไม่ส่งออกข้อมูลใดๆ ออกนอกเครื่อง
 
+### ลองเล่นบนเครื่องไหนก็ได้ (ไม่ต้องมี Windows)
+
+โหมด `--simulate` ใช้แหล่งเหตุการณ์จำลองแทน Windows UI Automation — ทดสอบทั้งไปป์ไลน์ได้บน Linux/macOS:
+
+```
+pip install -e ".[dev]"
+workforce-agent consent --grant
+workforce-agent run --config config.example.yaml --simulate --duration-sec 10
+workforce-agent view
+```
+
+ตรวจครบวงจร (mock ingest server + token auth + upload + viewer):
+
+```
+python tools/e2e_demo.py
+```
+
+ต้องผ่าน 12 checks (consent gate, simulate collect, upload, server-side verify, auth 200/401, viewer) แล้ว exit 0
+
+### การ build เป็น .exe (บน Windows)
+
+PyInstaller cross-compile จาก Linux ไม่ได้ — ให้รันสคริปต์ build บนเครื่อง Windows ที่มี Python 3.10+:
+
+```
+packaging\build_exe.bat
+```
+
+ผลลัพธ์: `dist\workforce-agent.exe` — ไฟล์เดียว เครื่องเป้าหมายไม่ต้องติดตั้ง Python
+
 ## English
 
 ### What it does
@@ -120,6 +149,33 @@ Details: [docs/architecture.md](docs/architecture.md)
       events into step-by-step workflow drafts; human review UI
 - [ ] Phase 3 — Automation runner: browser-use / Playwright in a sandboxed VM,
       credential vault, human approval gate for risky actions
+
+### Try it without Windows (demo)
+
+The `--simulate` mode swaps the Windows UIA collector for a mock event source, so the whole pipeline runs on Linux/macOS:
+
+```bash
+pip install -e ".[dev]"
+workforce-agent consent --grant
+workforce-agent run --config config.example.yaml --simulate --duration-sec 10
+workforce-agent view
+```
+
+Full end-to-end check (mock ingest server + token auth + upload + viewer):
+
+```bash
+python tools/e2e_demo.py   # 12 checks, exit 0 = all passed
+```
+
+### Building the Windows .exe
+
+PyInstaller cannot cross-compile from Linux — run the build script on a Windows machine with Python 3.10+:
+
+```bat
+packaging\build_exe.bat
+```
+
+Output: `dist\workforce-agent.exe` — single file, runs on the target machine without Python installed.
 
 ### Development
 

@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-FILE_RE = re.compile(r"events_(\d{4}-\d{2}-\d{2})\.jsonl$")
+FILE_RE = re.compile(r"events_(\d{4}-\d{2}-\d{2})\.jsonl(\.uploaded)?$")
 
 
 class EventBuffer:
@@ -51,7 +51,7 @@ class EventBuffer:
         removed: list[Path] = []
         if not self.event_dir.exists():
             return removed
-        for path in sorted(self.event_dir.glob("events_*.jsonl")):
+        for path in sorted(self.event_dir.glob("events_*.jsonl*")):
             m = FILE_RE.search(path.name)
             if not m:
                 continue

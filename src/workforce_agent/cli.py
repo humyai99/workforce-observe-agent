@@ -10,6 +10,9 @@ from pathlib import Path
 
 
 def default_base_dir() -> Path:
+    env = os.environ.get("WORKFORCE_AGENT_HOME")
+    if env:
+        return Path(env)
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
     else:
@@ -23,7 +26,6 @@ def default_event_dir() -> Path:
 
 def cmd_run(args) -> int:
     from .buffer import EventBuffer
-    from .collector import collect_event
     from .config import load_config
     from .consent import ConsentManager
     from .privacy import PrivacyFilter
@@ -34,18 +36,34 @@ def cmd_run(args) -> int:
         print("No consent recorded. Ask the user to run: workforce-agent consent --grant")
         return 1
 
+    if getattr(args, "simulate", False):
+        from .mock_collector import MockCollector
+
+        collector = MockCollector()
+    else:
+        from .collector import collect_event
+
+        collector = collect_event
+
     flt = PrivacyFilter(cfg.deny_apps)
     buf = EventBuffer(default_event_dir(), cfg.heartbeat_sec, cfg.retention_days)
     removed = buf.prune()
     for p in removed:
         print(f"[prune] removed expired file {p.name}")
 
-    print(f"Collecting to {default_event_dir()} every {cfg.poll_interval_sec}s "
+    mode = "simulate" if getattr(args, "simulate", False) else "collect"
+    print(f"[{mode}] Writing to {default_event_dir()} every {cfg.poll_interval_sec}s "
           f"(heartbeat {cfg.heartbeat_sec}s). Ctrl+C to stop.")
+    deadline = None
+    if getattr(args, "duration_sec", 0):
+        deadline = time.monotonic() + args.duration_sec
 
     while True:
+        if deadline is not None and time.monotonic() >= deadline:
+            print("Done (--duration-sec reached).")
+            return 0
         try:
-            ev = collect_event()
+            ev = collector()
             if ev:
                 ev["ts"] = datetime.now(timezone.utc).isoformat()
                 ev["machine_id"] = cfg.machine_id
@@ -122,6 +140,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_run = sub.add_parser("run", help="collect activity metadata (Windows)")
     p_run.add_argument("--config", default="config.yaml")
+    p_run.add_argument("--simulate", action="store_true",
+                       help="use the mock collector instead of Windows UIA "
+                            "(demo/testing on any OS)")
+    p_run.add_argument("--duration-sec", type=float, default=0,
+                       help="stop automatically after N seconds (0 = run forever)")
     p_run.set_defaults(func=cmd_run)
 
     p_view = sub.add_parser("view", help="summarize collected events")
