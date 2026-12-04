@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+.venv/
+venv/
+
+# runtime data — never commit
+events/
+consent.json
+config.yaml
+*.jsonl
+*.jsonl.uploaded
+
+# secrets
+.env

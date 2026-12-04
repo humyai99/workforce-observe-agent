@@ -1,0 +1,21 @@
+# ความถี่ในการเก็บและเขียน event (วินาที)
+poll_interval_sec: 2
+
+# บังคับเขียน event ทุก N วินาทีแม้หน้าไม่เปลี่ยน (กันข้อมูลขาดช่วง)
+heartbeat_sec: 60
+
+# ระยะเวลาเก็บข้อมูล (วัน) — ไฟล์ที่เก่ากว่านี้จะถูกลบอัตโนมัติ
+retention_days: 30
+
+# app ที่ห้ามเก็บเด็ดขาด (remote-control tool, messenger ส่วนตัว ฯลฯ)
+deny_apps:
+  - TeamViewer.exe
+  - AnyDesk.exe
+  - Discord.exe
+  - Steam.exe
+
+# รหัสเครื่อง (ใส่ตอน pilot จริง; ค่าว่าง = ใช้ hostname)
+machine_id: ""
+
+# ingest endpoint (ค่าว่าง = เก็บเฉพาะในเครื่อง, ไม่ส่งออก)
+ingest_url: ""

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "workforce-observe-agent"
+version = "0.1.0"
+description = "Privacy-first endpoint observation agent for workflow mining: observe -> learn -> automate"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Siphya MIS" }]
+keywords = ["workflow-mining", "process-mining", "ai-agent", "observability", "pdpa"]
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+windows = [
+    "uiautomation>=2.0.18; sys_platform == 'win32'",
+    "psutil>=5.9; sys_platform == 'win32'",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+workforce-agent = "workforce_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
