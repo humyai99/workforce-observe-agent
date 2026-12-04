@@ -29,6 +29,17 @@ flowchart TB
     R -.->|execution logs / failures| M
 ```
 
+## สถานะการ implement
+
+| ส่วน | สถานะ | ไฟล์ |
+|---|---|---|
+| Endpoint agent (consent, filter, buffer, upload) | ✅ เฟส 1 | `src/workforce_agent/{cli,consent,privacy,buffer,collector,upload,viewer}.py` |
+| Ingest API + event store | ✅ เฟส 2 (pilot) | `src/workforce_agent/server.py` — stdlib ThreadingHTTPServer + SQLite (WAL), bearer token, server-side validation; production path = PostgreSQL + MinIO |
+| Workflow Miner | ✅ เฟส 2 | `src/workforce_agent/miner.py` — session segmentation (gap 15 นาที) + step extraction → draft registry (JSON + Markdown) + `mine/list/show/approve/reject` CLI; LLM narrative เสริมผ่าน OpenAI-compatible endpoint (env config) พร้อม fallback heuristic |
+| Human review | ✅ ผ่าน CLI | `workforce-miner approve/reject <id>` — บันทึก reviewer + note + timestamp; เฉพาะ `approved` ที่ส่งต่อเฟส 3 ได้ |
+| Browser URL capture | ⏳ เฟส 1.5 | ต้องทดสอบบน Windows |
+| Automation runner | ⏳ เฟส 3 | ยังไม่เริ่ม |
+
 ## หลักการออกแบบ
 
 1. **Filter ก่อนส่งออกเสมอ** — privacy filter ทำงานบน endpoint ก่อนข้อมูล

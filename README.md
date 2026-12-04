@@ -8,8 +8,8 @@ Privacy-first endpoint observation agent — เฟสแรกของแพ�
 app ไหนเปิดอยู่, หน้าต่างอะไร, สถานะ idle — เพื่อวิเคราะห์ว่าคนทำงานอะไรซ้ำๆ
 และควร automatize ส่วนไหน **ไม่เก็บ keystroke, ไม่ record จอ, ไม่แตะ password**
 
-> สถานะ: MVP (เฟส 1) — ตัวเก็บข้อมูล + viewer + upload client
-> เฟสนำ go: Workflow Miner (LLM) และ Automation Runner ดูใน [Roadmap](#roadmap)
+> สถานะ: เฟส 1 (endpoint agent) + เฟส 2 (ingest server + workflow miner) พร้อมใช้งาน
+> เฟสนำ go: Browser URL capture, production store (PostgreSQL/MinIO) และ Automation Runner ดูใน [Roadmap](#roadmap)
 
 ---
 
@@ -82,6 +82,42 @@ python tools/e2e_demo.py
 
 ต้องผ่าน 12 checks (consent gate, simulate collect, upload, server-side verify, auth 200/401, viewer) แล้ว exit 0
 
+### ฝั่ง Server (เฟส 2)
+
+Ingest API + event store (SQLite สำหรับ pilot — เปลี่ยนเป็น PostgreSQL ได้ภายหลัง) และ Workflow Miner ที่สกัด events เป็น workflow drafts พร้อม human review:
+
+```bash
+# 1. เปิด ingest server (token จาก env — ห้ามใส่ใน CLI flag บน production)
+export WORKFORCE_SERVER_TOKEN="$(openssl rand -hex 24)"
+workforce-server serve --db events.db --port 8770
+
+# 2. ฝั่งเครื่องผู้ใช้: ชี้ ingest_url ใน config.yaml แล้วอัปโหลด
+workforce-agent upload --config config.yaml
+
+# 3. สรุปข้อมูลในคลัง
+workforce-server stats --db events.db
+
+# 4. สกัด workflow drafts (heuristic — ไม่ต้องใช้ LLM)
+workforce-miner mine --db events.db --registry registry/
+workforce-miner list --registry registry/
+workforce-miner show <id> --registry registry/
+
+# 5. Human review — อนุมัติ/ปฏิเสธ พร้อมบันทึกผู้ตรวจ
+workforce-miner approve <id> --registry registry/ --note "ตรงกับงานจริง"
+workforce-miner reject <id> --registry registry/ --note "ลำดับผิด"
+```
+
+LLM enrichment (ใส่เพิ่มได้, optional) — ตั้ง env `WORKFORCE_LLM_BASE_URL`,
+`WORKFORCE_LLM_API_KEY`, `WORKFORCE_LLM_MODEL` (OpenAI-compatible endpoint เช่น Qwen บน DGX Spark) แล้วเติม `--llm` ถ้า LLM ล่ม miner จะ fallback เป็น heuristic อัตโนมัติ — **เฉพาะ workflow ที่ approved เท่านั้นที่ส่งต่อเฟส 3 ได้**
+
+ตรวจครบวงจรเฟส 2 (server จริง + agent simulate + upload + mine + approve):
+
+```
+python tools/e2e_phase2_demo.py
+```
+
+ต้องผ่าน 15 checks แล้ว exit 0
+
 ### การ build เป็น .exe (บน Windows)
 
 PyInstaller cross-compile จาก Linux ไม่ได้ — ให้รันสคริปต์ build บนเครื่อง Windows ที่มี Python 3.10+:
@@ -143,10 +179,14 @@ Details: [docs/architecture.md](docs/architecture.md)
 
 - [x] Phase 1 — Endpoint observer: consent, deny list, sensitive-window filter,
       JSONL buffer with dedupe + retention prune, local viewer, upload client
+- [x] Phase 2 — Ingest server: bearer-token auth, server-side validation,
+      SQLite event store (WAL) with per-machine stats — pilot-grade, zero deps
+- [x] Phase 2 — Workflow Miner: session segmentation + step extraction into
+      draft registry (JSON + Markdown) with approve/reject review CLI;
+      optional LLM narrative via OpenAI-compatible endpoint (e.g. Qwen on
+      DGX Spark) with graceful heuristic fallback
 - [ ] Phase 1.5 — Browser URL capture (Chrome/Edge via UIA or extension)
-- [ ] Phase 2 — Ingest API + PostgreSQL event store + MinIO (screenshots)
-- [ ] Phase 2 — Workflow Miner: LLM (local, e.g. Qwen on DGX Spark) turns
-      events into step-by-step workflow drafts; human review UI
+- [ ] Phase 2 production store — PostgreSQL + MinIO for keyframe screenshots
 - [ ] Phase 3 — Automation runner: browser-use / Playwright in a sandboxed VM,
       credential vault, human approval gate for risky actions
 
@@ -161,11 +201,29 @@ workforce-agent run --config config.example.yaml --simulate --duration-sec 10
 workforce-agent view
 ```
 
-Full end-to-end check (mock ingest server + token auth + upload + viewer):
+Full end-to-end checks:
 
 ```bash
-python tools/e2e_demo.py   # 12 checks, exit 0 = all passed
+python tools/e2e_demo.py         # phase 1: 12 checks, exit 0 = all passed
+python tools/e2e_phase2_demo.py  # phase 2: 15 checks (server + agent + mine + review)
 ```
+
+### Server side (phase 2)
+
+```bash
+export WORKFORCE_SERVER_TOKEN="$(openssl rand -hex 24)"
+workforce-server serve --db events.db --port 8770   # bearer-token ingest API
+workforce-server stats --db events.db
+
+workforce-miner mine --db events.db --registry registry/
+workforce-miner list|show|approve|reject <id> --registry registry/
+```
+
+Mining is deterministic (session segmentation + step extraction). With
+`WORKFORCE_LLM_BASE_URL` / `WORKFORCE_LLM_API_KEY` / `WORKFORCE_LLM_MODEL`
+set, `mine --llm` adds a Thai narrative per draft via any OpenAI-compatible
+endpoint; if the LLM is down the heuristic draft is kept. Only `approved`
+workflows may feed the phase-3 runner.
 
 ### Building the Windows .exe
 

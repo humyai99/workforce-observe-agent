@@ -23,6 +23,8 @@ dev = ["pytest>=8.0"]
 
 [project.scripts]
 workforce-agent = "workforce_agent.cli:main"
+workforce-server = "workforce_agent.server:main"
+workforce-miner = "workforce_agent.miner:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
