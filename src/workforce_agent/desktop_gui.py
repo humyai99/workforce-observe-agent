@@ -27,6 +27,8 @@ record_poll_ms: 100
 
 FONT = ("Tahoma", 10)
 FONT_BOLD = ("Tahoma", 12, "bold")
+# Consolas has no Thai glyphs; Tahoma covers Thai + Latin on Windows
+FONT_TEXT = ("Tahoma", 10)
 
 
 def ensure_config(base_dir: Path) -> Path:
@@ -86,7 +88,7 @@ def my_data_window(root, ctl: AgentController) -> None:
 
     win = tk.Toplevel(root)
     win.title(f"{APP_NAME} — ข้อมูลของฉัน")
-    text = tk.Text(win, width=100, height=30, font=("Consolas", 10))
+    text = tk.Text(win, width=100, height=30, font=FONT_TEXT)
     text.pack(fill="both", expand=True, padx=8, pady=8)
 
     def refresh():
@@ -158,7 +160,10 @@ class Tray:
     def refresh(self):
         state = self.ctl.state()
         self.icon.icon = self._image("#d32f2f" if state == "recording" else "gray")
-        self.icon.title = f"{APP_NAME}: {self.ctl.state_label()}"
+        try:
+            self.icon.title = f"{APP_NAME}: {self.ctl.state_label()}"
+        except Exception:   # some backends (Linux xorg) cannot set non-Latin titles
+            pass
         try:
             self.icon.update_menu()
         except Exception:
