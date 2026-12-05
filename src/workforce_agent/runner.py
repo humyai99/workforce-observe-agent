@@ -122,6 +122,10 @@ def validate_action(act: dict) -> None:
             raise ValueError("wait action 'seconds' must be a number")
         if seconds <= 0 or seconds > 60:
             raise ValueError("wait 'seconds' must be within (0, 60]")
+        marker = act.get("marker")
+        if marker is not None and not str(marker).strip():
+            raise ValueError("wait 'marker' must be a non-empty string "
+                             "(CSS selector or text to poll for)")
     if kind == "evaluate":
         if not str(act.get("js") or "").strip():
             raise ValueError(

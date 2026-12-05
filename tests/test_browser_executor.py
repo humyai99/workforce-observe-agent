@@ -20,7 +20,8 @@ from workforce_agent.runner import (
 class FakePage:
     """Stand-in for playwright's Page — records navigation calls."""
 
-    def __init__(self, fail_on: str | None = None, eval_result=None):
+    def __init__(self, fail_on: str | None = None, eval_result=None,
+                 content_text: str = ""):
         self.visited: list[str] = []
         self.fail_on = fail_on
         self.url = "about:blank"
@@ -30,6 +31,7 @@ class FakePage:
         self.evaluated: list[str] = []
         self.eval_result = (eval_result if eval_result is not None
                             else {"rows": []})
+        self.content_text = content_text
 
     def title(self):
         return "Demo Page"
@@ -53,8 +55,29 @@ class FakePage:
         self.evaluated.append(expr)
         return self.eval_result
 
+    def content(self):
+        return self.content_text
+
+    def query_selector(self, selector):
+        return None
+
     def close(self):
         pass
+
+
+class SlowRenderPage(FakePage):
+    """content() reveals the marker only after N polls (SPA render sim)."""
+
+    def __init__(self, marker: str, appears_after: int = 2):
+        super().__init__()
+        self.marker = marker
+        self.appears_after = appears_after
+        self.polls = 0
+
+    def content(self):
+        self.polls += 1
+        return self.marker if self.polls > self.appears_after \
+            else "<div>splash</div>"
 
 
 def make_page(launcher_state: dict, fail_on: str | None = None):
@@ -473,4 +496,42 @@ def test_evaluate_error_dict_fails_run(tmp_path):
     run = ex.execute(plan, runs_path(tmp_path / "registry"))
     assert run["status"] == "failed"
     assert "report component not found" in run["actions"][0]["detail"]
+
+
+# ---------------------------------------------------------------- wait marker
+
+def test_wait_marker_polls_until_present(tmp_path):
+    page = SlowRenderPage("ออกจากระบบ", appears_after=2)
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "wait", "app": "chrome.exe",
+         "seconds": 10, "marker": "ออกจากระบบ"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "completed"
+    assert page.polls >= 3
+    assert "waited" in run["actions"][0]["detail"]
+
+
+def test_wait_marker_timeout_fails_run(tmp_path):
+    page = SlowRenderPage("never", appears_after=10_000)
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "wait", "app": "chrome.exe",
+         "seconds": 1, "marker": "ออกจากระบบ"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "failed"
+    assert "not present within" in run["actions"][0]["detail"]
+
+
+def test_wait_without_marker_is_fixed_sleep(tmp_path):
+    page = FakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "wait", "app": "chrome.exe", "seconds": 0.2},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "completed"
+    assert run["actions"][0]["detail"] == "waited 0.2s"
 

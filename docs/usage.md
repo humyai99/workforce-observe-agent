@@ -205,7 +205,7 @@ workforce-runner design my_flow.json --registry drafts\
 | `type` | `selector` + (`text` หรือ `credential`) | `timeout_ms`, `verify` | `credential` = ชื่อใน vault (ค่า secret ไม่อยู่ใน spec) |
 | `fill` | `selector` + (`text` หรือ `credential`) | `timeout_ms`, `verify` | คล้าย type แต่ clear ค่าเดิมก่อน |
 | `select` | `selector` + `value` | `timeout_ms`, `verify` | เลือก option |
-| `wait` | `seconds` (0–60) | — | หน่วงเวลา |
+| `wait` | `seconds` (0–60) | `marker` | หน่วงเวลาตายตัว; ถ้ามี `marker` จะ poll หาจนเจอ (CSS selector หรือข้อความ) ก่อนทำต่อ — หมดเวลา = run ล้มเหลว เหมาะกับรอ SPA หนักๆ render จริง |
 | `extract` | — | `target` | บันทึก title + url ของหน้าปัจจุบันลง audit |
 | `evaluate` | `js` | `out` | รัน JS ในหน้าเว็บ (expression หรือ function string — function ถูกห่อเป็น IIFE อัตโนมัติ) ผลลัพธ์ JSON บันทึกลง data\<out> ใน registry และ audit เก็บเฉพาะขนาดไฟล์/จำนวนแถว ไม่เก็บเนื้อหาข้อมูล — ทุกกรณีจัดเป็น high risk ต้องผ่าน human approval |
 

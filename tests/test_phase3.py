@@ -291,3 +291,12 @@ def test_evaluate_is_always_high_risk():
         [{"order": 3, "kind": "evaluate", "js": "1 + 1"}])
     assert risk == "high"
     assert any("evaluate" in r for r in reasons)
+
+
+def test_wait_marker_validation():
+    runner.validate_action({"kind": "wait", "seconds": 5})
+    runner.validate_action({"kind": "wait", "seconds": 5,
+                            "marker": "#ready"})
+    with pytest.raises(ValueError):
+        runner.validate_action({"kind": "wait", "seconds": 5,
+                                "marker": "   "})

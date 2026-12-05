@@ -271,9 +271,28 @@ class PlaywrightExecutor:
                 rec["detail"] = "navigated (title unavailable)"
         elif kind == "wait":
             seconds = float(act.get("seconds") or 1.0)
-            time.sleep(min(seconds, 60.0))
-            rec["result"] = "ok"
-            rec["detail"] = f"waited {seconds}s"
+            marker = str(act.get("marker") or "").strip()
+            if marker:
+                # deterministic readiness gate: poll until the marker shows
+                # up (CSS selector or text), fail on timeout — never
+                # sleep-and-guess on JS-heavy SPAs
+                page = self._ensure_page()
+                t0 = time.monotonic()
+                while True:
+                    if marker_present(page, marker):
+                        break
+                    if time.monotonic() - t0 >= seconds:
+                        raise TimeoutError(
+                            f"wait marker {marker!r} not present within "
+                            f"{seconds:g}s")
+                    time.sleep(0.5)
+                rec["result"] = "ok"
+                rec["detail"] = (f"waited {time.monotonic() - t0:.1f}s "
+                                 f"for marker {marker!r}")
+            else:
+                time.sleep(min(seconds, 60.0))
+                rec["result"] = "ok"
+                rec["detail"] = f"waited {seconds}s"
         elif kind == "click":
             sel = act.get("selector")
             if not str(sel or "").strip():
