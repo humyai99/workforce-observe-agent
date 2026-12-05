@@ -270,3 +270,24 @@ def test_mined_steps_carry_urls(tmp_path):
     assert chrome_step["urls"] == ["https://mango.spy.co.th/FIN"]
     excel_step = next(s for s in wf["steps"] if s["app"] == "excel.exe")
     assert excel_step["urls"] == []
+
+
+# ---------------------------------------------------------------- evaluate action
+
+def test_evaluate_action_validation():
+    runner.validate_action({"kind": "evaluate", "js": "async () => 1",
+                            "out": "fa.json"})
+    for bad in ({"kind": "evaluate"},
+                {"kind": "evaluate", "js": "   "},
+                {"kind": "evaluate", "js": "1", "out": "../evil.json"},
+                {"kind": "evaluate", "js": "1", "out": "a/b.json"},
+                {"kind": "evaluate", "js": "1", "out": "fa.txt"}):
+        with pytest.raises(ValueError):
+            runner.validate_action(bad)
+
+
+def test_evaluate_is_always_high_risk():
+    risk, reasons = runner.classify_risk(
+        [{"order": 3, "kind": "evaluate", "js": "1 + 1"}])
+    assert risk == "high"
+    assert any("evaluate" in r for r in reasons)

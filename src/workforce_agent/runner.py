@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -54,6 +55,13 @@ def classify_risk(actions: list[dict]) -> tuple[str, list[str]]:
     """
     reasons: list[str] = []
     for act in actions:
+        if act.get("kind") == "evaluate":
+            # arbitrary page JS = arbitrary code inside an authenticated
+            # session -> always requires human approval
+            reasons.append(
+                f"evaluate action (arbitrary page JS) in action "
+                f"{act.get('order')}")
+            continue
         cred = str(act.get("credential") or "").strip()
         if cred:
             reasons.append(
@@ -71,7 +79,7 @@ def classify_risk(actions: list[dict]) -> tuple[str, list[str]]:
 # ---------------------------------------------------------------- plan
 
 ACTION_KINDS = ("launch", "navigate", "click", "type", "fill", "select",
-                "wait", "extract")
+                "wait", "extract", "evaluate")
 
 
 def validate_action(act: dict) -> None:
@@ -114,6 +122,18 @@ def validate_action(act: dict) -> None:
             raise ValueError("wait action 'seconds' must be a number")
         if seconds <= 0 or seconds > 60:
             raise ValueError("wait 'seconds' must be within (0, 60]")
+    if kind == "evaluate":
+        if not str(act.get("js") or "").strip():
+            raise ValueError(
+                "evaluate action requires 'js' - a JS expression, or a "
+                "function string (auto-wrapped and called)")
+        out = act.get("out")
+        if out not in (None, ""):
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.json",
+                                str(out)):
+                raise ValueError(
+                    "evaluate 'out' must be a simple .json filename "
+                    "(no path separators)")
     # optional verification fields (OpenAdapt-style read-back / dup guard)
     validate_verification_fields(act)
     if act.get("success_marker") is not None and kind != "click":

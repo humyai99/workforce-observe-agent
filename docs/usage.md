@@ -207,6 +207,7 @@ workforce-runner design my_flow.json --registry drafts\
 | `select` | `selector` + `value` | `timeout_ms`, `verify` | เลือก option |
 | `wait` | `seconds` (0–60) | — | หน่วงเวลา |
 | `extract` | — | `target` | บันทึก title + url ของหน้าปัจจุบันลง audit |
+| `evaluate` | `js` | `out` | รัน JS ในหน้าเว็บ (expression หรือ function string — function ถูกห่อเป็น IIFE อัตโนมัติ) ผลลัพธ์ JSON บันทึกลง data\<out> ใน registry และ audit เก็บเฉพาะขนาดไฟล์/จำนวนแถว ไม่เก็บเนื้อหาข้อมูล — ทุกกรณีจัดเป็น high risk ต้องผ่าน human approval |
 
 ### 6.3 Plan → gate → run
 

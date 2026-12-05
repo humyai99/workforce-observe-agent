@@ -31,6 +31,7 @@ Verification layer (concepts adopted from OpenAdapt, MIT — see verified.py):
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -159,6 +160,8 @@ class PlaywrightExecutor:
                   f"{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}")
         # vault grants are bound to this task id for the whole run
         self._task_id = run_id
+        # evaluate actions persist their result payloads beside the audit log
+        self._data_dir = Path(runs_path).parent / "data"
         try:
             for act in plan["actions"]:
                 rec = {
@@ -307,6 +310,44 @@ class PlaywrightExecutor:
             page.select_option(sel, str(val), timeout=self.timeout_ms)
             rec["result"] = "ok"
             rec["detail"] = f"selected '{val}' in {sel}"
+        elif kind == "evaluate":
+            js = str(act.get("js") or "").strip()
+            if not js:
+                raise ValueError("evaluate action requires 'js'")
+            page = self._ensure_page()
+            # Playwright treats strings as expressions; function strings are
+            # wrapped into an IIFE so they actually get called. Already-
+            # invoked IIFEs are passed through untouched.
+            expr = js
+            if not expr.endswith(")()"):
+                if (expr.startswith("async") or expr.startswith("function")
+                        or re.match(r"^\(.*\)\s*=>", expr, re.S)):
+                    expr = f"({expr})()"
+            result = page.evaluate(expr)
+            if isinstance(result, dict) and result.get("error"):
+                raise RuntimeError(
+                    f"evaluate returned error: {result['error']}")
+            payload = json.dumps(result, ensure_ascii=False)
+            if len(payload) > 100 * 1024 * 1024:
+                raise RuntimeError(
+                    "evaluate result exceeds 100 MB - refusing to save")
+            out_name = (str(act.get("out") or "").strip()
+                        or f"evaluate-{act.get('order')}.json")
+            out_name = re.sub(r"[^A-Za-z0-9._-]", "_", out_name)
+            self._data_dir.mkdir(parents=True, exist_ok=True)
+            out_path = self._data_dir / out_name
+            out_path.write_text(payload, encoding="utf-8")
+            n_rows = None
+            if (isinstance(result, dict)
+                    and isinstance(result.get("rows"), list)):
+                n_rows = len(result["rows"])
+            elif isinstance(result, list):
+                n_rows = len(result)
+            rec["result"] = "ok"
+            rec["detail"] = (f"evaluate -> data/{out_name} "
+                             f"({len(payload)} bytes"
+                             + (f", rows={n_rows}" if n_rows is not None else "")
+                             + ")")
         elif kind == "extract":
             page = self._ensure_page()
             rec["result"] = "ok"

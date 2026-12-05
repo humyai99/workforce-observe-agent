@@ -20,13 +20,16 @@ from workforce_agent.runner import (
 class FakePage:
     """Stand-in for playwright's Page — records navigation calls."""
 
-    def __init__(self, fail_on: str | None = None):
+    def __init__(self, fail_on: str | None = None, eval_result=None):
         self.visited: list[str] = []
         self.fail_on = fail_on
         self.url = "about:blank"
         self.clicks: list[str] = []
         self.fills: list[tuple[str, str]] = []
         self.selects: list[tuple[str, str]] = []
+        self.evaluated: list[str] = []
+        self.eval_result = (eval_result if eval_result is not None
+                            else {"rows": []})
 
     def title(self):
         return "Demo Page"
@@ -45,6 +48,10 @@ class FakePage:
 
     def select_option(self, selector, value, timeout=None):
         self.selects.append((selector, value))
+
+    def evaluate(self, expr):
+        self.evaluated.append(expr)
+        return self.eval_result
 
     def close(self):
         pass
@@ -415,4 +422,55 @@ def test_run_writes_chain_receipt(tmp_path):
     res = chain.verify_chain()
     assert res["ok"] is True
     assert res["entries"] == 1
+
+
+# ---------------------------------------------------------------- evaluate
+
+def test_evaluate_wraps_function_string_and_saves_payload(tmp_path):
+    page = FakePage(eval_result={"rows": [{"Asset_Code": "PC56-00001",
+                                           "note": "SENTINEL_NOT_IN_AUDIT"}]})
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "navigate", "app": "chrome.exe",
+         "url": "https://mango.spy.co.th/page/report/fa/v_fa_rpt100"},
+        {"order": 2, "kind": "evaluate", "app": "chrome.exe",
+         "js": "async () => ({ rows: [] })", "out": "fa_spy006.json"},
+    ])
+    reg = tmp_path / "registry"
+    run = ex.execute(plan, runs_path(reg))
+    assert run["status"] == "completed"
+    # function strings are wrapped into an IIFE so Playwright calls them
+    assert page.evaluated[0].startswith("(async")
+    assert page.evaluated[0].endswith(")()")
+    saved = json.loads(
+        (reg / "data" / "fa_spy006.json").read_text(encoding="utf-8"))
+    assert saved["rows"][0]["Asset_Code"] == "PC56-00001"
+    # audit stays lean: counts yes, row content no
+    audit = runs_path(reg).read_text(encoding="utf-8")
+    assert "rows=1" in audit
+    assert "SENTINEL_NOT_IN_AUDIT" not in audit
+
+
+def test_evaluate_plain_expression_not_wrapped(tmp_path):
+    page = FakePage(eval_result=42)
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "evaluate", "app": "chrome.exe", "js": "1 + 1"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "completed"
+    assert page.evaluated[0] == "1 + 1"
+    assert (tmp_path / "registry" / "data" / "evaluate-1.json").exists()
+
+
+def test_evaluate_error_dict_fails_run(tmp_path):
+    page = FakePage(eval_result={"error": "report component not found"})
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "evaluate", "app": "chrome.exe",
+         "js": "async () => ({ error: 'x' })"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "failed"
+    assert "report component not found" in run["actions"][0]["detail"]
 
