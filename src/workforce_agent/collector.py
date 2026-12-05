@@ -37,7 +37,9 @@ def collect_event() -> dict | None:
             "collector requires Windows: pip install uiautomation psutil pywin32"
         ) from exc
 
-    win = auto.GetForegroundWindow()
+    # GetForegroundWindow() returns a raw HWND (int) — we need the Control
+    # wrapper for .Name/.ClassName/.NativeWindowHandle (GetForegroundControl).
+    win = auto.GetForegroundControl()
     if win is None:
         return None
 
