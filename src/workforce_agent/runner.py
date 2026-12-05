@@ -270,12 +270,12 @@ class DryRunExecutor:
         return run
 
 
-def get_executor(name: str, vault_path=None):
+def get_executor(name: str, vault_path=None, video_dir=None):
     if name == DryRunExecutor.name:
         return DryRunExecutor()
     if name == "playwright":
         from .browser_executor import PlaywrightExecutor
-        return PlaywrightExecutor(vault_path=vault_path)
+        return PlaywrightExecutor(vault_path=vault_path, video_dir=video_dir)
     raise NotAvailableError(
         f"unknown executor '{name}' — available: 'dry-run' (always) and "
         "'playwright' (requires: pip install playwright && playwright "
@@ -289,7 +289,7 @@ def runs_path(registry_dir) -> Path:
 
 
 def run_workflow(registry_dir, plan_id: str, executor_name: str = "dry-run",
-                 vault_path=None) -> dict:
+                 vault_path=None, video_dir=None) -> dict:
     """Full guarded execution: approved workflow -> plan -> gate -> execute."""
     plan = load_plan(registry_dir, plan_id)
 
@@ -302,7 +302,8 @@ def run_workflow(registry_dir, plan_id: str, executor_name: str = "dry-run",
 
     check_gate(plan)  # human approval for high-risk plans
 
-    executor = get_executor(executor_name, vault_path=vault_path)
+    executor = get_executor(executor_name, vault_path=vault_path,
+                            video_dir=video_dir)
     rp = runs_path(registry_dir)
     run = executor.execute(plan, rp)
 
@@ -433,7 +434,8 @@ def cmd_reject(args) -> int:
 def cmd_run(args) -> int:
     try:
         run = run_workflow(args.registry, args.plan_id, args.executor,
-                           vault_path=args.vault_path)
+                           vault_path=args.vault_path,
+                           video_dir=getattr(args, "video_dir", None))
     except (PermissionError, NotAvailableError, FileNotFoundError, ValueError) as exc:
         print(f"REFUSED: {exc}")
         return 2
@@ -553,6 +555,10 @@ def main(argv=None) -> int:
     p.add_argument("--vault-path", default=None,
                    help="credential vault for actions that reference a "
                         "credential NAME (default: agent home vault.json)")
+    p.add_argument("--video-dir", default=None,
+                   help="opt-in: record the isolated browser session to this "
+                        "directory (demo/debug only — never on machines with "
+                        "real users; PDPA)")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("list", help="list plans")

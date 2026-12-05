@@ -204,7 +204,7 @@ workforce-runner design my_flow.json --registry drafts\
 | `fill` | `selector` + (`text` หรือ `credential`) | `timeout_ms` | คล้าย type แต่ clear ค่าเดิมก่อน |
 | `select` | `selector` + `value` | `timeout_ms` | เลือก option |
 | `wait` | `seconds` (0–60) | — | หน่วงเวลา |
-| `extract` | — | `target` | ดึงข้อความ/title เก็บลง audit |
+| `extract` | — | `target` | บันทึก title + url ของหน้าปัจจุบันลง audit |
 
 ### 6.3 Plan → gate → run
 

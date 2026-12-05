@@ -143,3 +143,18 @@ def test_classify_risk_flags_credential_reference():
          "credential": GOOD_CRED}])
     assert risk == "high"
     assert reasons
+
+
+def test_run_accepts_video_dir_flag(tmp_path):
+    # --video-dir is opt-in; dry-run ignores it but the CLI must accept it
+    registry = str(tmp_path / "registry")
+    spec = _write_spec(tmp_path, LOW_RISK_SPEC)
+    runner.main(["design", spec, "--registry", registry])
+    wf_id = miner.list_workflows(registry)[0]["id"]
+    miner.set_status(registry, wf_id, "approved", reviewer="kunt-it")
+    runner.main(["plan", wf_id, "--registry", registry])
+    plan_id = runner.list_plans(registry)[0]["plan_id"]
+    vdir = tmp_path / "videos"
+    rc = runner.main(["run", plan_id, "--registry", registry,
+                      "--video-dir", str(vdir)])
+    assert rc == 0
