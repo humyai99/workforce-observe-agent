@@ -20,6 +20,7 @@ class Config:
     # auto action recording: only these apps (empty = every app not denied)
     allow_apps: list[str] = field(default_factory=list)
     record_poll_ms: int = 100
+    pii_scrubber: str = ""   # "" = built-in only, "presidio" = + openadapt-privacy
 
 
 def load_config(path: str | Path) -> Config:
@@ -40,6 +41,9 @@ def load_config(path: str | Path) -> Config:
     cfg.capture_browser_url = bool(raw.get("capture_browser_url", False))
     cfg.allow_apps = [str(a) for a in (raw.get("allow_apps") or [])]
     cfg.record_poll_ms = int(raw.get("record_poll_ms", cfg.record_poll_ms))
+    cfg.pii_scrubber = str(raw.get("pii_scrubber") or "")
+    if cfg.pii_scrubber not in ("", "presidio"):
+        raise ValueError("pii_scrubber must be empty or 'presidio'")
 
     if cfg.poll_interval_sec <= 0:
         raise ValueError("poll_interval_sec must be > 0")

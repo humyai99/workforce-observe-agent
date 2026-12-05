@@ -24,7 +24,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .privacy import is_sensitive_text
+from .privacy import is_sensitive_text, scrub_pii
 from .url_capture import sanitize_url
 
 ACTION_KINDS = ("click", "fill", "select")
@@ -76,7 +76,7 @@ class AppScope:
 
 def _clean_name(name) -> str:
     text = re.sub(r"\s+", " ", str(name or "")).strip()
-    return text[:MAX_NAME_LEN]
+    return scrub_pii(text)[:MAX_NAME_LEN]
 
 
 def sanitize_action(raw: dict, scope: AppScope | None = None) -> dict | None:

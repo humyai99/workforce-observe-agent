@@ -71,9 +71,10 @@ def cmd_run(args) -> int:
 def collect_loop(cfg, collector, flt, buf, deadline=None, stop=None,
                  paused=None) -> None:
     """Sample activity until deadline (monotonic) or stop() / paused() say so."""
-    from .privacy import is_sensitive_text
+    from .privacy import is_sensitive_text, make_title_scrubber
     from .url_capture import capture_url_for_app
 
+    scrub = make_title_scrubber(getattr(cfg, "pii_scrubber", ""))
     while True:
         if deadline is not None and time.monotonic() >= deadline:
             return
@@ -94,6 +95,7 @@ def collect_loop(cfg, collector, flt, buf, deadline=None, stop=None,
                     if url and not is_sensitive_text(url):
                         ev["url"] = url
                 if flt.allow_event(ev):
+                    ev["window_title"] = scrub(str(ev.get("window_title", "")))
                     buf.write(ev)
         except Exception as exc:  # keep the loop alive on transient errors
             print(f"[warn] {exc}", file=sys.stderr)
@@ -240,6 +242,48 @@ def cmd_app(args) -> int:
     return run_app(default_base_dir(), cfg, simulate=args.simulate)
 
 
+def cmd_routines(args) -> int:
+    """Find repeated work in the recorded actions; optionally export one."""
+    import json
+
+    from .config import load_config
+    from .recorder import ActionLog, actions_to_spec
+    from .routines import discover, format_report
+
+    log = ActionLog(default_action_dir())
+    files = [Path(f) for f in args.files] if args.files else None
+    actions = log.read(files)
+    if not actions:
+        print("No recorded actions yet (workforce-agent record / app).")
+        return 1
+    found = discover(actions, min_len=args.min_len,
+                     min_occurrences=args.min_occurrences, top=args.top)
+    if args.export:
+        match = [r for r in found if r["rank"] == args.export]
+        if not match:
+            print(f"routine #{args.export} not found")
+            return 2
+        cfg = load_config(args.config)
+        spec = actions_to_spec(match[0]["example"], cfg.machine_id,
+                               note=f"routine #{args.export}: "
+                                    f"{match[0]['occurrences']} runs, "
+                                    f"~{match[0]['hours_per_month']} h/month")
+        spec["routine"] = {k: match[0][k] for k in
+                           ("occurrences", "median_sec", "per_week",
+                            "hours_per_month", "coverage", "replayable")}
+        Path(args.out).write_text(json.dumps(spec, ensure_ascii=False, indent=2),
+                                  encoding="utf-8")
+        print(f"[routines] exported #{args.export} -> {args.out} "
+              f"({len(spec['actions'])} steps, {len(spec['skipped'])} skipped)")
+        return 0
+    if args.json:
+        print(json.dumps([{k: v for k, v in r.items() if k != "example"}
+                          for r in found], ensure_ascii=False, indent=2))
+    else:
+        print(format_report(found))
+    return 0
+
+
 def cmd_consent(args) -> int:
     from .consent import ConsentManager
 
@@ -369,6 +413,18 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.add_argument("--note", default="")
     p_exp.add_argument("--out", default="recorded_spec.json")
     p_exp.set_defaults(func=cmd_export_spec)
+
+    p_rt = sub.add_parser("routines", help="find repeated work in recorded actions")
+    p_rt.add_argument("files", nargs="*", help="action files (default: local dir)")
+    p_rt.add_argument("--config", default="config.yaml")
+    p_rt.add_argument("--min-len", type=int, default=3)
+    p_rt.add_argument("--min-occurrences", type=int, default=3)
+    p_rt.add_argument("--top", type=int, default=10)
+    p_rt.add_argument("--json", action="store_true")
+    p_rt.add_argument("--export", type=int, default=0,
+                      help="write routine #N as a runner design spec")
+    p_rt.add_argument("--out", default="routine_spec.json")
+    p_rt.set_defaults(func=cmd_routines)
 
     p_prune = sub.add_parser("prune", help="delete expired event files")
     p_prune.add_argument("--retention-days", type=int, default=30)

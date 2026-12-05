@@ -227,6 +227,10 @@ class AgentController:
             el = a.get("element") or {}
             parts.append(f"  {str(a.get('ts', ''))[:19]}  {a.get('kind'):<6} "
                          f"{a.get('app', '')}  \"{el.get('name', '')}\"")
+        if actions:
+            from .routines import discover, format_report as routine_report
+            parts.append("")
+            parts.append(routine_report(discover(actions, top=3)))
         parts.append("")
         parts.append("โปรแกรมที่ใช้งาน:")
         if events:

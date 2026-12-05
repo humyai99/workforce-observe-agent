@@ -200,6 +200,26 @@ workforce-review serve --registry registry/ --vault vault.json --port 8780
 
 ![review](docs/images/review_approved.png)
 
+### หางานที่ทำซ้ำ (routine discovery)
+
+```bash
+workforce-agent routines                     # รายงานงานที่ทำซ้ำ เรียงตามสัดส่วนงานที่อธิบายได้
+workforce-agent routines --export 1 --out spec.json   # ส่งงาน #1 เข้า Web UI ตรวจต่อ
+```
+
+แต่ละงานบอก: จำนวนครั้ง, ครั้ง/สัปดาห์ (นับเฉพาะวันที่ทำงาน), เวลาต่อครั้ง, ชั่วโมง/เดือน,
+% ของงานที่บันทึก และ bot ทำแทนได้ทั้งหมด/บางส่วน — ทนต่อการแวะทำอย่างอื่นระหว่างทาง (สูงสุด 2 action)
+แนวคิดจากงานวิจัย Robotic Process Mining (Leno, Dumas et al.) และต้นแบบ
+[Robidium](https://github.com/volodymyrLeno/Robidium) (Apache-2.0) — เขียนใหม่เป็น Python
+ไม่ได้ใช้โค้ดของ Robidium หรือ SPMF (GPL-3)
+
+### ลบข้อมูลส่วนบุคคล (PII)
+
+ทุกชื่อหน้าต่าง/ชื่อปุ่ม ผ่านตัวลบในตัวก่อนลง disk: อีเมล, เลขบัตรประชาชน (ตรวจ checksum),
+เบอร์โทรไทย, เลขบัตรเครดิต (Luhn) — ตัวเลขทั่วไป (ปี, เลข invoice) ไม่ถูกลบ
+เสริมได้ด้วย [openadapt-privacy](https://github.com/OpenAdaptAI/OpenAdapt/tree/main/packages/privacy)
+(MIT, Microsoft Presidio) ผ่าน `pii_scrubber: presidio` — แนะนำเฉพาะงานที่ชื่อหน้าต่างเป็นภาษาอังกฤษ
+
 ### บันทึกขั้นตอนอัตโนมัติ (auto action recording)
 
 เก็บว่าผู้ใช้ **กดปุ่ม/ลิงก์ไหน, กรอกช่องไหน, เลือกตัวเลือกอะไร** ใน app ที่อนุญาต

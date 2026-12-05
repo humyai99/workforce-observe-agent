@@ -210,3 +210,76 @@ def run_source_loop(source, on_raw, interval_sec: float, deadline=None,
         for raw in source.poll():
             on_raw(raw)
         time.sleep(interval_sec)
+
+
+# ---------------------------------------------------------------- week sim
+
+def simulate_weeks(weeks: int = 2, seed: int = 7, machine_id: str = "SIM-PC") -> list[dict]:
+    """Synthetic sanitized action log: two hidden routines + noise.
+
+    Routine A (daily, browser+Excel): sales report export.
+    Routine B (3x/week, browser only): approve leave request.
+    Noise: random clicks in other pages/apps between and inside days.
+    Used by tests and `workforce-agent routines --demo`.
+    """
+    import random
+    from datetime import datetime, timedelta, timezone
+
+    rng = random.Random(seed)
+
+    def act(kind, app, name, ctype="ButtonControl", url=None, option=None):
+        a = {"kind": kind, "app": app, "window_title": "",
+             "element": {"name": name, "control_type": ctype, "automation_id": ""},
+             "machine_id": machine_id}
+        if url:
+            a["url"] = url
+        if option:
+            a["option"] = option
+        return a
+
+    erp = "https://erp.example.com"
+    routine_a = [
+        act("click", "chrome.exe", "Reports", "HyperlinkControl", erp + "/home"),
+        act("click", "chrome.exe", "Monthly sales", "HyperlinkControl", erp + "/reports"),
+        act("select", "chrome.exe", "Branch", "ComboBoxControl", erp + "/reports", "Head office"),
+        act("click", "chrome.exe", "Export Excel", "ButtonControl", erp + "/reports"),
+        act("click", "excel.exe", "Paste", "ButtonControl"),
+        act("click", "excel.exe", "Save", "ButtonControl"),
+    ]
+    hr = "https://intranet.example.local/hr"
+    routine_b = [
+        act("click", "msedge.exe", "Leave requests", "HyperlinkControl", hr + "/home"),
+        act("click", "msedge.exe", "Pending", "TabItemControl", hr + "/leave"),
+        act("click", "msedge.exe", "Open", "ButtonControl", hr + "/leave"),
+        act("fill", "msedge.exe", "Comment", "EditControl", hr + "/leave/item"),
+        act("click", "msedge.exe", "Approve", "ButtonControl", hr + "/leave/item"),
+    ]
+    noise_pool = [
+        act("click", "chrome.exe", n, "HyperlinkControl", erp + p)
+        for n, p in (("Inventory", "/inv"), ("Customers", "/cust"), ("Search", "/search"),
+                     ("Help", "/help"), ("Dashboard", "/home"))
+    ] + [act("click", "excel.exe", n) for n in ("Sort", "Filter", "Bold", "Undo")]
+
+    out: list[dict] = []
+    start = datetime(2026, 11, 2, 1, 30, tzinfo=timezone.utc)  # Monday 08:30 +07
+    for day in range(weeks * 7):
+        if (start + timedelta(days=day)).weekday() >= 5:
+            continue
+        t = start + timedelta(days=day, minutes=rng.randint(0, 20))
+        blocks = ["A"] + (["B"] if day % 7 in (0, 2, 4) else [])
+        blocks += ["N"] * rng.randint(3, 6)
+        rng.shuffle(blocks)
+        for b in blocks:
+            if b == "N":
+                seq = rng.sample(noise_pool, rng.randint(1, 4))
+            else:
+                seq = list(routine_a if b == "A" else routine_b)
+                if rng.random() < 0.2:      # occasional detour inside a run
+                    seq.insert(rng.randint(1, len(seq) - 1), rng.choice(noise_pool))
+            for a in seq:
+                t += timedelta(seconds=rng.randint(8, 50))
+                rec = dict(a, element=dict(a["element"]))
+                rec["ts"] = t.isoformat()
+                out.append(rec)
+            t += timedelta(minutes=rng.randint(5, 40))
+    return out
