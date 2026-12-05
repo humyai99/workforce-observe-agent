@@ -1,0 +1,205 @@
+"""Tests for the Playwright browser executor — fake launcher, no real browser.
+
+The real-browser path is proven on the target machine (Windows) via the e2e
+demo; these tests cover the safety logic that must hold everywhere:
+url allow-list, fail-fast, audit records, lazy import behaviour.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from workforce_agent.browser_executor import (
+    PlaywrightExecutor, check_url)
+from workforce_agent.runner import (
+    NotAvailableError, get_executor, runs_path)
+
+
+class FakePage:
+    """Stand-in for playwright's Page — records navigation calls."""
+
+    def __init__(self, fail_on: str | None = None):
+        self.visited: list[str] = []
+        self.fail_on = fail_on
+        self.url = "about:blank"
+
+    def title(self):
+        return "Demo Page"
+
+    def goto(self, url, wait_until="load", timeout=None):
+        self.visited.append(url)
+        self.url = url
+        if self.fail_on and self.fail_on in url:
+            raise RuntimeError(f"net::ERR_CONNECTION_REFUSED at {url}")
+
+    def close(self):
+        pass
+
+
+def make_page(launcher_state: dict, fail_on: str | None = None):
+    page = FakePage(fail_on=fail_on)
+    launcher_state["page"] = page
+
+    def launcher(headless, launch_kwargs):
+        launcher_state["launched"] = (headless, launch_kwargs)
+        return page, launcher_state.setdefault("closed", lambda: None)
+
+    return launcher
+
+
+def make_plan(actions: list[dict]) -> dict:
+    return {
+        "plan_id": "plan-wf-test-12345678",
+        "workflow_id": "wf-test",
+        "risk": "low",
+        "risk_reasons": [],
+        "actions": actions,
+        "approval": None,
+        "status": "planned",
+    }
+
+
+# ---------------------------------------------------------------- check_url
+
+def test_check_url_allows_http_https_file():
+    assert check_url("http://a.b/c") == "http://a.b/c"
+    assert check_url("https://mango.spy.co.th/FIN/dashboard") == "https://mango.spy.co.th/FIN/dashboard"
+    assert check_url("file:///C:/work/page.html") == "file:///C:/work/page.html"
+    assert check_url("HTTP://A.B") == "HTTP://A.B"  # scheme case-insensitive
+
+
+def test_check_url_rejects_dangerous_schemes():
+    for bad in ("javascript:alert(1)", "data:text/html,x", "ftp://a.b",
+                "", None, "mango.spy.co.th/FIN"):
+        with pytest.raises(ValueError):
+            check_url(bad)
+
+
+def test_check_url_rejects_embedded_credentials():
+    with pytest.raises(ValueError, match="vault"):
+        check_url("https://user:***@mango.spy.co.th/FIN")
+
+
+# ---------------------------------------------------------------- execute
+
+def test_happy_path_launch_navigate_extract(tmp_path):
+    state: dict = {}
+    launcher = make_page(state)
+    ex = PlaywrightExecutor(launcher=launcher)
+    plan = make_plan([
+        {"order": 1, "kind": "launch", "app": "chrome.exe", "target": "t"},
+        {"order": 1, "kind": "navigate", "app": "chrome.exe",
+         "url": "file:///C:/work/demo/page.html"},
+        {"order": 2, "kind": "navigate", "app": "chrome.exe",
+         "url": "https://example.com/fin"},
+        {"order": 2, "kind": "extract", "app": "chrome.exe"},
+    ])
+    rp = runs_path(tmp_path / "registry")
+    run = ex.execute(plan, rp)
+
+    assert run["status"] == "completed"
+    assert run["executor"] == "playwright"
+    assert run["headless"] is True
+    assert [r["result"] for r in run["actions"]] == ["ok", "ok", "ok", "ok"]
+    # one isolated browser, both urls in order
+    assert state["page"].visited == [
+        "file:///C:/work/demo/page.html", "https://example.com/fin"]
+    assert state["launched"] == (True, {})
+    extract_detail = json.loads(run["actions"][3]["detail"])
+    assert extract_detail["url"] == "https://example.com/fin"
+    # audit record on disk
+    logged = json.loads(rp.read_text(encoding="utf-8").strip())
+    assert logged["run_id"] == run["run_id"]
+    assert logged["plan_id"] == plan["plan_id"]
+
+
+def test_non_browser_launch_is_skipped(tmp_path):
+    state: dict = {}
+    ex = PlaywrightExecutor(launcher=make_page(state))
+    plan = make_plan([{"order": 1, "kind": "launch", "app": "excel.exe",
+                       "target": "Budget.xlsx"}])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["actions"][0]["result"] == "skipped"
+    assert "launched" not in state  # no browser started
+
+
+def test_blocked_url_fails_run_and_stops(tmp_path):
+    state: dict = {}
+    ex = PlaywrightExecutor(launcher=make_page(state))
+    plan = make_plan([
+        {"order": 1, "kind": "navigate", "app": "chrome.exe",
+         "url": "javascript:alert(1)"},
+        {"order": 2, "kind": "navigate", "app": "chrome.exe",
+         "url": "https://example.com/never-reached"},
+    ])
+    rp = runs_path(tmp_path / "registry")
+    run = ex.execute(plan, rp)
+    assert run["status"] == "failed"
+    assert run["actions"][-1]["result"] == "error"
+    assert "not allowed" in run["actions"][-1]["detail"]
+    assert state["page"].visited == []  # nothing navigated
+
+
+def test_navigation_error_fail_fast_keeps_partial_audit(tmp_path):
+    state: dict = {}
+    launcher = make_page(state, fail_on="boom")
+    ex = PlaywrightExecutor(launcher=launcher)
+    plan = make_plan([
+        {"order": 1, "kind": "navigate", "app": "chrome.exe",
+         "url": "https://example.com/ok"},
+        {"order": 2, "kind": "navigate", "app": "chrome.exe",
+         "url": "https://example.com/boom"},
+        {"order": 3, "kind": "navigate", "app": "chrome.exe",
+         "url": "https://example.com/never"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "failed"
+    results = [r["result"] for r in run["actions"]]
+    assert results == ["ok", "error"]  # fail-fast: third action never ran
+    assert "boom" in run["actions"][1]["detail"]
+    # reached the failing url but never the third one
+    assert state["page"].visited == [
+        "https://example.com/ok", "https://example.com/boom"]
+
+
+def test_unsupported_kind_does_not_fail(tmp_path):
+    state: dict = {}
+    ex = PlaywrightExecutor(launcher=make_page(state))
+    plan = make_plan([{"order": 1, "kind": "type", "selector": "#btn",
+                       "text": "hello"}])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "completed"
+    assert run["actions"][0]["result"] == "unsupported"
+
+
+def test_wait_kind(tmp_path):
+    state: dict = {}
+    ex = PlaywrightExecutor(launcher=make_page(state))
+    plan = make_plan([{"order": 1, "kind": "wait", "seconds": 0.05}])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["actions"][0]["result"] == "ok"
+
+
+def test_missing_playwright_raises_not_available(tmp_path):
+    def broken_launcher(headless, launch_kwargs):
+        raise NotAvailableError("pip install playwright && playwright install chromium")
+
+    ex = PlaywrightExecutor(launcher=broken_launcher)
+    plan = make_plan([{"order": 1, "kind": "launch", "app": "chrome.exe",
+                       "target": ""}])
+    with pytest.raises(NotAvailableError):
+        ex.execute(plan, runs_path(tmp_path / "registry"))
+
+
+# ---------------------------------------------------------------- wiring
+
+def test_get_executor_playwright_lazy():
+    ex = get_executor("playwright")  # must not import playwright here
+    assert ex.name == "playwright"
+    assert ex.headless is True
+
+
+def test_get_executor_unknown_still_refused():
+    with pytest.raises(NotAvailableError, match="browser-use|unknown executor"):
+        get_executor("browser-use")

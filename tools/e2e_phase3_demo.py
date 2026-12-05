@@ -165,10 +165,10 @@ def main() -> int:
     check("vault file is 0600",
           os.name == "nt" or (vault_path.stat().st_mode & 0o777) == 0o600)
 
-    # 10. real executor is not shipped (sandboxed VM requirement)
+    # 10. unknown executor is refused with guidance
     r = cli("runner", ["run", plan_id, "--registry", str(registry),
                        "--executor", "browser-use"], env)
-    check("browser-use executor refused", r.returncode == 2 and "sandboxed VM" in r.stdout)
+    check("unknown executor refused", r.returncode == 2 and "unknown executor" in r.stdout)
 
     passed = sum(1 for _, ok, _ in CHECKS if ok)
     print(f"\n== {passed}/{len(CHECKS)} checks passed ==")

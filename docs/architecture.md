@@ -21,7 +21,7 @@ flowchart TB
     subgraph AUT["Phase 3 — Automation"]
         RV --> O["Orchestrator<br/>task queue + scheduler"]
         O --> G{"Approval Gate<br/>risky action?"}
-        G -->|approved| R["Execution Runner<br/>browser-use / Playwright in sandbox VM"]
+        G -->|approved| R["Execution Runner<br/>dry-run | Playwright headless (isolated)"]
         V["Credential Vault<br/>per-task short-lived creds"] --> R
         R --> T["Target systems<br/>(ERP, internal web, SaaS)"]
     end
@@ -38,7 +38,7 @@ flowchart TB
 | Workflow Miner | ✅ เฟส 2 | `src/workforce_agent/miner.py` — session segmentation (gap 15 นาที) + step extraction → draft registry (JSON + Markdown) + `mine/list/show/approve/reject` CLI; LLM narrative เสริมผ่าน OpenAI-compatible endpoint (env config) พร้อม fallback heuristic |
 | Human review | ✅ ผ่าน CLI | `workforce-miner approve/reject <id>` — บันทึก reviewer + note + timestamp; เฉพาะ `approved` ที่ส่งต่อเฟส 3 ได้ |
 | Browser URL capture | ✅ เฟส 1.5 (พิสูจน์บน Windows จริงแล้ว) | `src/workforce_agent/url_capture.py` — UIA locator chain (Edge AutomationId + Chrome EN/TH name), sanitize ก่อนลง disk + ซ้ำฝั่ง server, เปิดด้วย `capture_browser_url: true`; พิสูจน์บน Windows Server 2019 + Chrome (desktop จริง): อ่าน address bar + sanitize ผ่าน, collector จับ event จริงได้ (app=chrome.exe + url) |
-| Automation runner | ✅ เฟส 3 (skeleton) | `src/workforce_agent/runner.py` — plan → risk classification (EN+TH keywords) → human approval gate (audit trail) → dry-run executor + runs.jsonl + feedback; `src/workforce_agent/vault.py` — credential grants per-task + TTL (chmod 0600, never logged); executor จริง (browser-use/Playwright ใน sandboxed VM) ยังไม่เปิดใช้โดยเจตนา |
+| Automation runner | ✅ เฟส 3 | `src/workforce_agent/runner.py` — plan → risk classification (EN+TH keywords) → human approval gate (audit trail) → executor + runs.jsonl + feedback; `src/workforce_agent/browser_executor.py` — Playwright executor (headless Chromium แยก instance, url allow-list http/https/file, ปฏิเสธ url ที่มี credential, fail-fast + partial audit, optional dependency); `src/workforce_agent/vault.py` — credential grants per-task + TTL (chmod 0600, never logged) |
 
 ## หลักการออกแบบ
 

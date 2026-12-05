@@ -189,7 +189,7 @@ def test_real_executor_not_available(tmp_path, capsys):
     rc = runner.main(["run", plan_id, "--registry", str(registry),
                       "--executor", "browser-use"])
     assert rc == 2
-    assert "sandboxed VM" in capsys.readouterr().out
+    assert "unknown executor" in capsys.readouterr().out
 
 
 def test_history_and_feedback(tmp_path):

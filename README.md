@@ -153,7 +153,7 @@ workforce-runner vault prune
 
 - workflow ที่ไม่ approved → plan และ run ปฏิเสธทันที (exit 2)
 - high risk ต้องมี human approval record (ใคร/เมื่อไหร่/เหตุผล) — ไม่มีไม่รัน แม้แต่ dry-run
-- executor ตัวเดียวที่เปิดใช้คือ dry-run — เรียก browser-use/Playwright แล้วถูกปฏิเสธพร้อมเหตุผลว่าต้องอยู่หลัง sandboxed VM
+- executor มี 2 ตัว: `dry-run` (ค่าเริ่มต้น — จำลองอย่างเดียว ไม่แตะระบบจริง) และ `playwright` (browser จริงแบบ headless — ติดตั้งเพิ่ม: `pip install playwright && playwright install chromium`) — playwrightขับ browser ตัวแยก (isolated instance) ไม่แตะ desktop หรือ profile ของผู้ใช้, url allow-list เหลือ http/https/file เท่านั้น, url ที่มี username:password  встроенจะปฏิเสธ
 - vault: ไฟล์ 0600, grant ผูกกับ task + TTL, หมดอายุแล้ว resolve ไม่ได้, ค่าไม่ถูก echo หรือ log
 - ทุก execution ลง runs.jsonl; คำสั่ง feedback สรุปจำนวนรัน/สำเร็จต่อ workflow
 
@@ -238,14 +238,17 @@ Details: [docs/architecture.md](docs/architecture.md)
       `capture_browser_url: true`. UIA capture validated on real Windows
       (Windows Server 2019 + Chrome, live desktop session) — address-bar
       readout + sanitize confirmed end-to-end; real-world pilot still pending
-- [x] Phase 3 — Automation runner (skeleton, dry-run): plan → risk
-      classification → human approval gate with audit trail → dry-run
-      executor writing runs.jsonl + per-workflow feedback stats; credential
-      vault with short-lived per-task grants (chmod 0600, values never
-      logged). The production executor (browser-use / Playwright in a
-      sandboxed VM) is intentionally not shipped yet
+- [x] Phase 3 — Automation runner: plan → risk classification → human
+      approval gate with audit trail → executor writing runs.jsonl +
+      per-workflow feedback stats; credential vault with short-lived
+      per-task grants (chmod 0600, values never logged)
+- [x] Browser executor (Playwright) — isolated headless Chromium (never the
+      user's desktop or profile), url allow-list (http/https/file), embedded
+      credentials rejected, fail-fast with partial audit; optional dependency
+      (`pip install playwright && playwright install chromium`); validated
+      against a fake page in CI and a real headless browser on Windows
 - [ ] Phase 2 production store — PostgreSQL + MinIO for keyframe screenshots
-- [ ] Phase 3 production executor — browser-use / Playwright in a sandboxed VM
+- [ ] Click/type/form actions in the browser executor (login flows via vault)
 
 ### Try it without Windows (demo)
 
@@ -286,13 +289,13 @@ workflows may feed the phase-3 runner.
 
 ```bash
 workforce-runner plan <wf-id> --registry registry/     # refuses unapproved workflows
-workforce-runner run <plan-id> --registry registry/    # dry-run executor only
+workforce-runner run <plan-id> --registry registry/    # executor: dry-run (default) or playwright
 workforce-runner approve|reject <plan-id> --by <name>  # human gate, audit trail
 workforce-runner history|feedback --registry registry/
 workforce-runner vault store|list|issue|prune          # stdin input, chmod 0600
 ```
 
-Safety rules enforced in code: high-risk plans (submit/pay/send/delete/purchase/confirm — Thai keywords included) are blocked until a human approval record exists; the only shipped executor is `dry-run` (simulates actions, writes `runs.jsonl`); `browser-use` raises NotAvailableError until a sandboxed VM executor exists; credential vault grants are per-task with TTL and secrets are never logged or echoed.
+Safety rules enforced in code: high-risk plans (submit/pay/send/delete/purchase/confirm — Thai keywords included) are blocked until a human approval record exists; the default executor is `dry-run` (simulates actions, writes `runs.jsonl`); the `playwright` executor drives an isolated headless Chromium with a url allow-list (http/https/file only), rejects urls with embedded credentials, fails fast and keeps a partial audit trail; unknown executors (e.g. `browser-use`) raise NotAvailableError; credential vault grants are per-task with TTL and secrets are never logged or echoed.
 
 ```bash
 python tools/e2e_phase3_demo.py   # phase 3: 20 checks, exit 0 = all passed

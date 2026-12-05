@@ -20,6 +20,7 @@ windows = [
     "pywin32>=306; sys_platform == 'win32'",
 ]
 dev = ["pytest>=8.0"]
+browser = ["playwright>=1.40"]
 
 [project.scripts]
 workforce-agent = "workforce_agent.cli:main"

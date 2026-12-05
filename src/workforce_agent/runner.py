@@ -5,9 +5,10 @@ Safety model (all enforced in code, not documentation):
 - every plan is risk-classified; high-risk plans (submit/pay/send/delete/
   purchase/confirm ... in any action target) REQUIRE a human approval record
   (who/when/note) before a single action executes
-- executors are pluggable; the only one shipped is "dry-run" (simulates
-  actions, writes an audit record). The browser-use/Playwright executor
-  requires a sandboxed VM and raises NotAvailableError until it exists
+- executors are pluggable: "dry-run" (simulates actions, writes an audit
+  record) is always shipped; "playwright" (real headless browser via an
+  optional dependency — pip install playwright) drives an ISOLATED browser
+  instance with a url allow-list, never the user's desktop or profile
 - credentials are referenced by name only ("credential:<name>"); the dry-run
   executor never resolves them — secret resolution lives behind the vault
   grant interface and real executors only
@@ -203,9 +204,13 @@ class DryRunExecutor:
 def get_executor(name: str):
     if name == DryRunExecutor.name:
         return DryRunExecutor()
+    if name == "playwright":
+        from .browser_executor import PlaywrightExecutor
+        return PlaywrightExecutor()
     raise NotAvailableError(
-        f"executor '{name}' requires a sandboxed VM (browser-use / Playwright) "
-        "and is not shipped yet — phase 3 ships dry-run only by design")
+        f"unknown executor '{name}' — available: 'dry-run' (always) and "
+        "'playwright' (requires: pip install playwright && playwright "
+        "install chromium)")
 
 
 # ---------------------------------------------------------------- run
@@ -386,7 +391,8 @@ def cmd_vault(args) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="workforce-runner",
-        description="phase 3 automation runner: plan -> risk gate -> dry-run execute")
+        description="phase 3 automation runner: plan -> risk gate -> execute "
+                    "(dry-run or playwright executor)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("plan", help="build an execution plan from an approved workflow")
@@ -404,10 +410,12 @@ def main(argv=None) -> int:
         p.add_argument("--note", default="")
         p.set_defaults(func=fn)
 
-    p = sub.add_parser("run", help="execute a plan (dry-run executor only)")
+    p = sub.add_parser("run", help="execute a plan (executor: dry-run or playwright)")
     p.add_argument("plan_id")
     p.add_argument("--registry", default="registry")
-    p.add_argument("--executor", default="dry-run")
+    p.add_argument("--executor", default="dry-run",
+                   help="dry-run (default, always available) or playwright "
+                        "(requires pip install playwright)")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("list", help="list plans")
