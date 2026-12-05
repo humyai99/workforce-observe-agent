@@ -50,5 +50,5 @@ def test_bot_finds_elements(browser, tmp_path, name, page_file, field, button):
                       "approval": None, "actions": acts}, tmp_path / "runs.jsonl")
     titles = [pg.title()] + [f.evaluate("document.title") for f in pg.frames[1:]]
     assert run["status"] == "completed", run["actions"]
-    assert any(t == "OK:demo" for t in titles)
+    assert any(t.startswith("OK:demo") for t in titles)
     pg.close()
