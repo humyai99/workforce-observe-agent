@@ -233,7 +233,8 @@ class PlaywrightExecutor:
             if not str(sel or "").strip():
                 raise ValueError("click action requires 'selector'")
             page = self._ensure_page()
-            page.click(sel, timeout=self.timeout_ms)
+            target, sel = self._resolve_selector(page, act)
+            target.click(sel, timeout=self.timeout_ms)
             rec["result"] = "ok"
             rec["detail"] = f"clicked {sel}"
         elif kind in ("type", "fill"):
@@ -242,7 +243,9 @@ class PlaywrightExecutor:
                 raise ValueError(f"{kind} action requires 'selector'")
             value, detail = self._resolve_field_text(act)
             page = self._ensure_page()
-            page.fill(sel, value, timeout=self.timeout_ms)
+            target, sel = self._resolve_selector(page, act)
+            target.fill(sel, value, timeout=self.timeout_ms)
+            detail = f"{detail} -> {sel}"
             rec["result"] = "ok"
             rec["detail"] = detail
         elif kind == "select":
@@ -252,7 +255,8 @@ class PlaywrightExecutor:
                 raise ValueError(
                     "select action requires 'selector' and 'value'")
             page = self._ensure_page()
-            page.select_option(sel, str(val), timeout=self.timeout_ms)
+            target, sel = self._resolve_selector(page, act)
+            target.select_option(sel, str(val), timeout=self.timeout_ms)
             rec["result"] = "ok"
             rec["detail"] = f"selected '{val}' in {sel}"
         elif kind == "extract":
@@ -263,6 +267,33 @@ class PlaywrightExecutor:
         else:
             rec["result"] = "unsupported"
             rec["detail"] = f"kind '{kind}' is not implemented"
+
+    def _resolve_selector(self, page, act: dict):
+        """Return (target, selector): the first selector (primary, then
+        fallbacks) that matches exactly one element, searching the page and
+        then its iframes. Without fallbacks the primary is used as-is."""
+        primary = act.get("selector")
+        fallbacks = act.get("fallbacks") or []
+        if not hasattr(page, "locator"):      # test doubles / minimal pages
+            return page, primary
+        cands = [primary, *fallbacks]
+        deadline = time.monotonic() + self.timeout_ms / 1000.0
+        while True:
+            tried = []
+            frames = [page] + [f for f in getattr(page, "frames", [])[1:]]
+            for target in frames:
+                for sel in cands:
+                    try:
+                        n = target.locator(sel).count()
+                    except Exception:
+                        n = -1      # invalid selector syntax / detached frame
+                    tried.append(f"{sel}={n}")
+                    if n == 1:
+                        return target, sel
+            if time.monotonic() >= deadline:
+                raise LookupError("no selector matched exactly one element: "
+                                  + ", ".join(tried[:len(cands)]))
+            time.sleep(0.25)    # page may still be loading
 
     def _resolve_field_text(self, act: dict) -> tuple[str, str]:
         """Return (value, audit-detail) for type/fill actions.

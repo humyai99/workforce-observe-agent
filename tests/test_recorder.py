@@ -124,7 +124,7 @@ def test_sim_flow_privacy():
 def test_selector_mapping():
     assert element_selector({"name": "Sign in", "control_type": "ButtonControl"}) \
         == 'role=button[name="Sign in"]'
-    assert element_selector({"name": 'a"b', "control_type": "Weird"}) == 'text="a\\"b"'
+    assert element_selector({"name": 'a"b', "control_type": "Weird"}) == '[aria-label="a\\"b"]'
     assert element_selector({"name": "", "control_type": "ButtonControl"}) == ""
 
 
@@ -199,3 +199,11 @@ def test_cli_record_flow(tmp_path, monkeypatch, capsys):
     assert cli.main(["export-spec", "--config", str(cfg), "--out", str(out)]) == 0
     spec = json.loads(out.read_text(encoding="utf-8"))
     assert spec["machine_id"] == "PC-CLI" and spec["actions"]
+
+
+def test_selector_candidates_prefer_id():
+    from workforce_agent.recorder import element_selectors
+    el = {"name": "Enter Username", "control_type": "EditControl", "automation_id": "userid"}
+    assert element_selectors(el) == ['#userid', 'role=textbox[name="Enter Username"]',
+                                     '[aria-label="Enter Username"]', '[placeholder="Enter Username"]']
+    assert element_selectors({"automation_id": "a:b", "name": ""}) == ['[id="a:b"]']

@@ -1,0 +1,6 @@
+<!DOCTYPE html><meta charset="utf-8"><title>D</title>
+<login-box></login-box>
+<script>customElements.define('login-box',class extends HTMLElement{connectedCallback(){
+ const r=this.attachShadow({mode:'open'});
+ r.innerHTML='<input id="userid" aria-label="Username"><button type="button">Sign in</button>';
+ r.querySelector('button').onclick=()=>document.title='OK:'+r.querySelector('input').value;}})</script>

@@ -101,6 +101,11 @@ def validate_action(act: dict) -> None:
                 raise ValueError(
                     "credential must be a vault name (e.g. 'erp_user'), "
                     "not 'credential:...' and not empty")
+    fb = act.get("fallbacks")
+    if fb is not None and (not isinstance(fb, list)
+                           or not all(isinstance(x, str) and x.strip() for x in fb)
+                           or len(fb) > 10):
+        raise ValueError("'fallbacks' must be a list of up to 10 selector strings")
     if kind == "select":
         if not str(act.get("selector") or "").strip():
             raise ValueError("select action requires 'selector'")

@@ -320,3 +320,39 @@ def test_unknown_credential_fails_fast(tmp_path):
     assert "no such credential" in run["actions"][-1]["detail"]
     assert page.fills == []
 
+
+
+# ---------------------------------------------------------------- fallbacks
+
+class _Loc:
+    def __init__(self, n):
+        self.n = n
+
+    def count(self):
+        if self.n is None:
+            raise ValueError("bad selector")
+        return self.n
+
+
+class _FallbackPage(FakePage):
+    def __init__(self, counts):
+        super().__init__()
+        self.counts = counts
+
+    def locator(self, sel):
+        return _Loc(self.counts.get(sel, 0))
+
+
+def test_fallback_selector_used_when_primary_missing():
+    page = _FallbackPage({"#gone": 0, "role=button[name=\"Save\"]": 2, "text=\"Save\"": 1})
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None), timeout_ms=300)
+    _, sel = ex._resolve_selector(page, {"selector": "#gone",
+                                      "fallbacks": ['role=button[name="Save"]', 'text="Save"']})
+    assert sel == 'text="Save"'      # first one matching exactly one element
+
+
+def test_fallback_raises_when_nothing_unique():
+    page = _FallbackPage({"#a": 0, "#b": None})
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None), timeout_ms=300)
+    with pytest.raises(LookupError):
+        ex._resolve_selector(page, {"selector": "#a", "fallbacks": ["#b"]})

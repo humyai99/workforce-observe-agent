@@ -252,15 +252,43 @@ def _quote(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def element_selector(el: dict) -> str:
-    """Best-effort Playwright selector for a recorded element."""
+_CSS_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+
+
+def element_selectors(el: dict) -> list[str]:
+    """Several ways to find the same element, most reliable first.
+
+    The bot tries them in order and uses the first that matches exactly one
+    element, so a page without accessible names (only ids), or one whose
+    ids change between releases (only names), still works.
+    In Chrome/Edge the UIA AutomationId of a web element is its HTML id.
+    """
     name = _clean_name(el.get("name"))
+    aid = _clean_name(el.get("automation_id"))
     role = ROLE_MAP.get(str(el.get("control_type") or ""))
+    out: list[str] = []
+    if aid:
+        out.append(f"#{aid}" if _CSS_ID.match(aid) else f'[id="{_quote(aid)}"]')
     if role and name:
-        return f'role={role}[name="{_quote(name)}"]'
+        out.append(f'role={role}[name="{_quote(name)}"]')
     if name:
-        return f'text="{_quote(name)}"'
-    return ""
+        out.append(f'[aria-label="{_quote(name)}"]')
+        if role in ("textbox", "combobox"):
+            out.append(f'[placeholder="{_quote(name)}"]')
+        if role not in ("textbox", "combobox"):
+            out.append(f'text="{_quote(name)}"')
+    seen, uniq = set(), []
+    for s_ in out:
+        if s_ not in seen:
+            seen.add(s_)
+            uniq.append(s_)
+    return uniq
+
+
+def element_selector(el: dict) -> str:
+    """Primary (most reliable) selector, or "" when none can be built."""
+    sels = element_selectors(el)
+    return sels[0] if sels else ""
 
 
 def actions_to_spec(actions: list[dict], machine_id: str,
@@ -289,19 +317,21 @@ def actions_to_spec(actions: list[dict], machine_id: str,
         if url and url != current_url:
             steps.append({"kind": "navigate", "url": url})
             current_url = url
-        selector = element_selector(el)
+        sels = element_selectors(el)
+        selector = sels[0] if sels else ""
+        extra = {"fallbacks": sels[1:]} if len(sels) > 1 else {}
         if not selector:
             skipped.append({"app": a.get("app"), "kind": a.get("kind"),
                             "element": label, "reason": "element has no name"})
             continue
         if a.get("kind") == "click":
-            steps.append({"kind": "click", "selector": selector})
+            steps.append({"kind": "click", "selector": selector, **extra})
         elif a.get("kind") == "fill":
-            steps.append({"kind": "fill", "selector": selector,
+            steps.append({"kind": "fill", "selector": selector, **extra,
                           "text": f"{FIELD_PLACEHOLDER_PREFIX}{label}}}}}"})
         elif a.get("kind") == "select":
             if a.get("option"):
-                steps.append({"kind": "select", "selector": selector,
+                steps.append({"kind": "select", "selector": selector, **extra,
                               "value": a["option"]})
             else:
                 skipped.append({"app": a.get("app"), "kind": "select",
