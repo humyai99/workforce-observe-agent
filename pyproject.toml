@@ -21,6 +21,7 @@ windows = [
 ]
 dev = ["pytest>=8.0"]
 browser = ["playwright>=1.40"]
+receipts = ["cryptography>=42.0"]  # Ed25519-signed run receipts (verified.py)
 
 [project.scripts]
 workforce-agent = "workforce_agent.cli:main"

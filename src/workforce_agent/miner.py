@@ -154,6 +154,131 @@ def build_drafts(machine_id: str, sessions: list[list[dict]],
     return drafts
 
 
+# ------------------------------------------- routine discovery (Robidium-style)
+#
+# Method adapted from Robidium (University of Tartu, Apache-2.0; Leno et al.,
+# "Discovering Executable Routine Specifications from User Interaction Logs",
+# arXiv:2106.13446): frequently repeated event sequences are automation
+# candidates; each candidate is assessed for automatability; the candidate
+# set is aggregated into non-redundant routines. Our adaptation works on
+# metadata-only events (no screen capture) and stops at CANDIDATES — a human
+# picks one, codifies it via `workforce-runner design`, and it goes through
+# the normal approval gate. Nothing here automates anything by itself.
+
+def _session_tokens(session: list[dict]) -> list[str]:
+    """App-token sequence of one session (consecutive same-app collapsed)."""
+    return [st["app"] for st in extract_steps(session)]
+
+
+def _match_with_gaps(seq: list[str], gram: tuple, gap_tol: int):
+    """Greedy match of gram inside seq, allowing up to gap_tol skipped tokens
+    between gram tokens (users interrupt routines). Returns 'exact', 'gapped'
+    or None."""
+    n = len(gram)
+    i = j = 0
+    skipped = 0
+    exact = True
+    while i < len(seq) and j < n:
+        if seq[i] == gram[j]:
+            i += 1
+            j += 1
+        else:
+            if skipped >= gap_tol or (len(seq) - i) < (n - j):
+                return None
+            skipped += 1
+            i += 1
+            exact = False
+    if j < n:
+        return None
+    return "exact" if exact else "gapped"
+
+
+def _contains(hay: tuple, needle: tuple) -> bool:
+    """True when needle appears as a contiguous subsequence of hay."""
+    n, m = len(hay), len(needle)
+    return any(hay[i:i + m] == needle for i in range(n - m + 1))
+
+
+def discover_routines(sessions: list[list[dict]], min_support: int = 2,
+                      min_len: int = 3, max_len: int = 8,
+                      gap_tol: int = 1, top: int = 20) -> list[dict]:
+    """Discover repeatedly performed routines across sessions.
+
+    Pipeline (Robidium adaptation):
+    1. each session becomes a sequence of app tokens
+    2. candidates = distinct app n-grams (length min_len..max_len); a
+       candidate passes when it is observed in >= min_support sessions,
+       counting exact AND gap-tolerant matches (interrupted routines)
+    3. automatability score = 0.5*support ratio + 0.3*length ratio +
+       0.2*match stability (exact contiguous vs gap-tolerant matches)
+    4. aggregation: drop candidates contained in a stronger candidate, so the
+       output is a non-redundant ranked list
+    """
+    token_seqs = [_session_tokens(s) for s in sessions]
+    token_seqs = [t for t in token_seqs if len(t) >= min_len]
+    total = len(token_seqs)
+    if total == 0:
+        return []
+    max_len = max(max_len, min_len)
+
+    # 1+2. distinct n-gram candidates with per-session support
+    support: Counter = Counter()
+    for seq in token_seqs:
+        seen = set()
+        for n in range(min_len, min(max_len, len(seq)) + 1):
+            for i in range(len(seq) - n + 1):
+                seen.add(tuple(seq[i:i + n]))
+        support.update(seen)
+
+    # 3. score automatability of every candidate. The gate is the MATCHED
+    # count (exact + gap-tolerant occurrences across sessions) — NOT the
+    # contiguous-enumeration count, otherwise interrupted routines could
+    # never reach min_support.
+    results = []
+    for gram in support:
+        exact_n = gapped_n = 0
+        for seq in token_seqs:
+            m = _match_with_gaps(seq, gram, gap_tol)
+            if m == "exact":
+                exact_n += 1
+            elif m == "gapped":
+                gapped_n += 1
+        matched = exact_n + gapped_n
+        if matched < min_support:
+            continue
+        stability = exact_n / matched
+        score = round(100 * (0.5 * matched / total
+                             + 0.3 * min(len(gram), max_len) / max_len
+                             + 0.2 * stability), 1)
+        results.append({
+            "tokens": list(gram),
+            "pattern": " -> ".join(gram),
+            "support": matched,
+            "sessions": total,
+            "support_ratio": round(matched / total, 2),
+            "exact": exact_n,
+            "gapped": gapped_n,
+            "stability": round(stability, 2),
+            "length": len(gram),
+            "score": score,
+        })
+
+    # 4. aggregation — strongest-first, drop contained (redundant) candidates
+    results.sort(key=lambda r: (-r["support"], -r["length"], -r["score"]))
+    kept: list[dict] = []
+    for r in results:
+        gram = tuple(r["tokens"])
+        if any(_contains(tuple(k["tokens"]), gram) for k in kept):
+            continue
+        kept.append(r)
+        if len(kept) >= top:
+            break
+    kept.sort(key=lambda r: (-r["score"], -r["support"], -r["length"]))
+    for rank, r in enumerate(kept, 1):
+        r["rank"] = rank
+    return kept
+
+
 # ---------------------------------------------------------------- llm
 
 def llm_narrative(draft: dict, timeout: float = 90.0) -> str | None:
@@ -325,6 +450,51 @@ def cmd_mine(args) -> int:
     return 0
 
 
+def cmd_routines(args) -> int:
+    """Robidium-style routine discovery — ranked automation candidates."""
+    from .server import init_db
+    init_db(args.db)  # idempotent: ensures schema + url-column migration
+    events = load_events(args.db, args.machine)
+    if not events:
+        print(f"No events in {args.db}")
+        return 1
+    machines = sorted({ev["machine_id"] for ev in events})
+    routines = []
+    for machine_id in machines:
+        evs = [e for e in events if e["machine_id"] == machine_id]
+        sessions = segment_sessions(evs, gap_sec=args.gap_min * 60)
+        for r in discover_routines(
+                sessions, min_support=args.min_support,
+                min_len=args.min_len, max_len=args.max_len,
+                gap_tol=args.gap_tol, top=args.top):
+            r["machine_id"] = machine_id
+            routines.append(r)
+    routines.sort(key=lambda r: (-r["score"], -r["support"], -r["length"]))
+    routines = routines[:args.top]
+    if args.json:
+        out = Path(args.json)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(routines, ensure_ascii=False, indent=2),
+                       encoding="utf-8")
+    if not routines:
+        print(f"No routine candidates (need >= {args.min_support} sessions "
+              f"repeating a sequence of >= {args.min_len} app steps). "
+              "Try a longer capture period or smaller --min-support/--min-len.")
+        return 0
+    print(f"{'RANK':<5} {'SCORE':<6} {'SUP':<4} {'LEN':<4} {'STAB':<5} "
+          f"{'MACHINE':<16} PATTERN")
+    for r in routines:
+        print(f"{r['rank']:<5} {r['score']:<6} {r['support']:<4} "
+              f"{r['length']:<4} {r['stability']:<5} {r['machine_id']:<16} "
+              f"{r['pattern']}")
+    if args.json:
+        print(f"\nsaved -> {args.json}")
+    print("\nCandidates are SUGGESTIONS only — a human picks one, codifies it "
+          "and it goes through the normal gate:")
+    print("  workforce-runner design spec.json --registry registry/")
+    return 0
+
+
 def cmd_list(args) -> int:
     items = list_workflows(args.registry)
     if not items:
@@ -365,6 +535,25 @@ def main(argv=None) -> int:
     m.add_argument("--llm", action="store_true",
                    help="enrich drafts via OpenAI-compatible endpoint (env config)")
 
+    rt = sub.add_parser(
+        "routines",
+        help="Robidium-style routine discovery — ranked automation candidates")
+    rt.add_argument("--db", required=True)
+    rt.add_argument("--machine", default=None)
+    rt.add_argument("--gap-min", type=float, default=15.0,
+                    help="minutes of inactivity that ends a session")
+    rt.add_argument("--min-support", type=int, default=2,
+                    help="minimum sessions repeating the sequence")
+    rt.add_argument("--min-len", type=int, default=3,
+                    help="minimum app steps in a candidate sequence")
+    rt.add_argument("--max-len", type=int, default=8,
+                    help="maximum app steps in a candidate sequence")
+    rt.add_argument("--gap-tol", type=int, default=1,
+                    help="tokens allowed between sequence steps (interruptions)")
+    rt.add_argument("--top", type=int, default=20)
+    rt.add_argument("--json", default=None,
+                    help="also write the candidate list to this JSON file")
+
     l = sub.add_parser("list", help="list workflow drafts")
     l.add_argument("--registry", default="registry")
 
@@ -383,6 +572,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "mine":
         return cmd_mine(args)
+    if args.cmd == "routines":
+        return cmd_routines(args)
     if args.cmd == "list":
         return cmd_list(args)
     if args.cmd == "show":

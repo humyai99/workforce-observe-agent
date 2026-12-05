@@ -15,6 +15,11 @@ Safety model (all enforced in code, not documentation):
 
 Feedback loop: every execution appends to runs.jsonl; `feedback` summarizes
 per workflow so the miner can prioritize what to automate next.
+
+Verification layer (concepts adopted from OpenAdapt, MIT — see verified.py):
+actions may carry "verify" (post-action read-back evidence) and
+"success_marker" (duplicate-submit guard); every playwright run appends a
+chain-signed receipt (receipts.jsonl, verifiable via `verify-chain`).
 """
 from __future__ import annotations
 
@@ -27,6 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import miner
+from .verified import validate_verification_fields
 
 # ---------------------------------------------------------------- risk rules
 
@@ -108,6 +114,11 @@ def validate_action(act: dict) -> None:
             raise ValueError("wait action 'seconds' must be a number")
         if seconds <= 0 or seconds > 60:
             raise ValueError("wait 'seconds' must be within (0, 60]")
+    # optional verification fields (OpenAdapt-style read-back / dup guard)
+    validate_verification_fields(act)
+    if act.get("success_marker") is not None and kind != "click":
+        raise ValueError(
+            "'success_marker' is only meaningful on 'click' actions")
 
 
 def build_plan(workflow: dict) -> dict:
@@ -445,6 +456,18 @@ def cmd_run(args) -> int:
         print(f"  {a['order']:>2}. {a['kind']:<9} {(a.get('app') or ''):<14} {detail}  -> {a['result']}")
     if run.get("video"):
         print(f"  video recording: {run['video']}")
+    unverified = sum(1 for a in run["actions"]
+                     if a.get("result") == "unverified")
+    dupes = sum(1 for a in run["actions"]
+                if a.get("result") == "skipped-duplicate")
+    if unverified:
+        print(f"  WARNING: {unverified} action(s) FAILED read-back "
+              "verification — the run stopped instead of guessing")
+    if dupes:
+        print(f"  note: {dupes} duplicate-submit guard skip(s)")
+    if run.get("receipt_hash"):
+        sig = "ed25519-signed" if run.get("receipt_signed") else "hash-chain"
+        print(f"  receipt: {run['receipt_hash']} ({sig}) -> receipts.jsonl")
     print(f"approved_by={run['approved_by']}  logged to {runs_path(args.registry).name}")
     return 0
 
@@ -481,6 +504,34 @@ def cmd_feedback(args) -> int:
     for wid, s in sorted(stats.items()):
         print(f"{wid:<52} {s['runs']:<6} {s['completed']:<5} "
               f"{s['actions']:<8} {s['last_run']}")
+    return 0
+
+
+def cmd_verify_chain(args) -> int:
+    """Check the signed receipt chain — tamper evidence for executed runs."""
+    from .verified import ReceiptChain
+    chain = ReceiptChain(Path(args.registry) / "receipts.jsonl")
+    res = chain.verify_chain()
+    mark = "OK" if res["ok"] else "BROKEN"
+    print(f"receipt chain: {mark}  entries={res['entries']}  "
+          f"signed={res['signed']}")
+    if not res["ok"]:
+        print(f"  broken at entry {res['broken_at']}: {res.get('reason')}")
+        print("  the receipts file was edited or corrupted — treat this "
+              "registry's audit trail as untrustworthy")
+        return 2
+    if res["entries"] == 0:
+        print("  (no receipts yet — playwright runs write them)")
+    return 0
+
+
+def cmd_integrations(args) -> int:
+    """Report optional integration status (verification/crypto stack)."""
+    from .openadapt_bridge import status
+    print(f"{'INTEGRATION':<18} {'VERSION':<12} NOTE")
+    for item in status():
+        print(f"{item['name']:<18} {str(item['version'] or '-'):<12} "
+              f"{item['note']}")
     return 0
 
 
@@ -572,6 +623,16 @@ def main(argv=None) -> int:
     p = sub.add_parser("feedback", help="per-workflow execution stats")
     p.add_argument("--registry", default="registry")
     p.set_defaults(func=cmd_feedback)
+
+    p = sub.add_parser("verify-chain",
+                       help="verify the signed receipt chain (tamper evidence)")
+    p.add_argument("--registry", default="registry")
+    p.set_defaults(func=cmd_verify_chain)
+
+    p = sub.add_parser("integrations",
+                       help="report optional integration status "
+                            "(playwright / cryptography / openadapt)")
+    p.set_defaults(func=cmd_integrations)
 
     p = sub.add_parser("vault", help="credential vault (references, never values)")
     p.add_argument("vault_cmd",

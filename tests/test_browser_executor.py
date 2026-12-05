@@ -91,7 +91,7 @@ def test_check_url_rejects_dangerous_schemes():
 
 def test_check_url_rejects_embedded_credentials():
     with pytest.raises(ValueError, match="vault"):
-        check_url("https://user:***@mango.spy.co.th/FIN")
+        check_url("https://user:pw@mango.spy.co.th/FIN")
 
 
 # ---------------------------------------------------------------- execute
@@ -299,7 +299,7 @@ def test_credential_without_vault_fails(tmp_path):
     ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
     plan = make_plan([
         {"order": 1, "kind": "fill", "app": "chrome.exe",
-         "selector": "#user", "credential": "***"},
+         "selector": "#user", "credential": "no-such-cred"},
     ])
     run = ex.execute(plan, runs_path(tmp_path / "registry"))
     assert run["status"] == "failed"
@@ -313,10 +313,106 @@ def test_unknown_credential_fails_fast(tmp_path):
                             vault_path=tmp_path / "vault.json")  # no vault file
     plan = make_plan([
         {"order": 1, "kind": "fill", "app": "chrome.exe",
-         "selector": "#user", "credential": "***"},
+         "selector": "#user", "credential": "no-such-cred"},
     ])
     run = ex.execute(plan, runs_path(tmp_path / "registry"))
     assert run["status"] == "failed"
     assert "no such credential" in run["actions"][-1]["detail"]
     assert page.fills == []
+
+
+# ---------------------------------------------------------------- verification layer (OpenAdapt-style)
+
+class VerifyFakePage(FakePage):
+    """FakePage with read-back support — clicking #submit reveals #result
+    (same behaviour as the synthetic demo form used in the e2e demos)."""
+
+    def __init__(self):
+        super().__init__()
+        self.dom_selectors: set = set()
+        self.dom_text = ""
+
+    def locator(self, sel):
+        page = self
+
+        class _L:
+            def count(self):
+                return 1 if sel in page.dom_selectors else 0
+
+        return _L()
+
+    def query_selector(self, sel):
+        return object() if sel in self.dom_selectors else None
+
+    def content(self):
+        return self.dom_text
+
+    def click(self, selector, timeout=None):
+        super().click(selector, timeout=timeout)
+        if selector == "#submit":
+            self.dom_selectors.add("#result")
+            self.dom_text += "confirmed"
+
+
+def test_readback_verify_passes_when_evidence_appears(tmp_path):
+    page = VerifyFakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "click", "app": "chrome.exe",
+         "selector": "#submit", "verify": {"selector": "#result"}},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "completed"
+    assert run["actions"][0]["result"] == "ok"
+    assert run["actions"][0]["verify"]["observed"] is True
+
+
+def test_unverified_write_fails_run_and_stops(tmp_path):
+    page = VerifyFakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "click", "app": "chrome.exe",
+         "selector": "#save", "verify": {"selector": "#result"}},  # never shown
+        {"order": 2, "kind": "navigate", "app": "chrome.exe",
+         "url": "https://example.com/never"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "failed"
+    assert run["actions"][0]["result"] == "unverified"
+    assert "read-back FAILED" in run["actions"][0]["detail"]
+    assert len(run["actions"]) == 1  # fail-fast: the second action never ran
+
+
+def test_duplicate_submit_guard_skips_second_click(tmp_path):
+    page = VerifyFakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "click", "app": "chrome.exe",
+         "selector": "#submit"},
+        {"order": 2, "kind": "click", "app": "chrome.exe",
+         "selector": "#submit", "success_marker": "#result"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "completed"
+    assert [r["result"] for r in run["actions"]] == ["ok", "skipped-duplicate"]
+    assert page.clicks == ["#submit"]  # the guarded click never happened
+
+
+def test_run_writes_chain_receipt(tmp_path):
+    from workforce_agent.verified import ReceiptChain
+    page = VerifyFakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "click", "app": "chrome.exe",
+         "selector": "#submit",
+         "verify": {"selector": "#result", "evidence": "same_screen"}},
+    ])
+    reg = tmp_path / "registry"
+    run = ex.execute(plan, runs_path(reg))
+    assert run["receipt_hash"]
+    assert run["actions"][0]["verify"]["method"] == "same_screen"
+    chain = ReceiptChain(reg / "receipts.jsonl")
+    res = chain.verify_chain()
+    assert res["ok"] is True
+    assert res["entries"] == 1
 

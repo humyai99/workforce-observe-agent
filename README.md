@@ -10,8 +10,11 @@ app ไหนเปิดอยู่, หน้าต่างอะไร, ส
 
 > สถานะ: ครบทุกเฟส — เฟส 1 (endpoint agent) + เฟส 1.5 (browser URL capture)
 > + เฟส 2 (ingest server + workflow miner) + เฟส 3 (automation runner + Playwright
-> browser executor + manual design + opt-in video recording)
-> คู่มือวิธีใช้ฉบับเต็ม (ไทย): [docs/usage.md](docs/usage.md) | รายการที่เหลือ: ดู [Roadmap](#roadmap)
+> browser executor + manual design + opt-in video recording) + เฟส 3.5
+> (verification layer จาก OpenAdapt + routine discovery จาก Robidium)
+> คู่มือวิธีใช้ฉบับเต็ม (ไทย): [docs/usage.md](docs/usage.md) |
+> การเชื่อมต่อกับภายนอก: [docs/integrations.md](docs/integrations.md) |
+> รายการที่เหลือ: ดู [Roadmap](#roadmap)
 
 ---
 
@@ -155,7 +158,7 @@ workforce-runner vault prune
 
 - workflow ที่ไม่ approved → plan และ run ปฏิเสธทันที (exit 2)
 - high risk ต้องมี human approval record (ใคร/เมื่อไหร่/เหตุผล) — ไม่มีไม่รัน แม้แต่ dry-run
-- executor มี 2 ตัว: `dry-run` (ค่าเริ่มต้น — จำลองอย่างเดียว ไม่แตะระบบจริง) และ `playwright` (browser จริงแบบ headless — ติดตั้งเพิ่ม: `pip install playwright && playwright install chromium`) — playwrightขับ browser ตัวแยก (isolated instance) ไม่แตะ desktop หรือ profile ของผู้ใช้, url allow-list เหลือ http/https/file เท่านั้น, url ที่มี username:password  встроенจะปฏิเสธ
+- executor มี 2 ตัว: `dry-run` (ค่าเริ่มต้น — จำลองอย่างเดียว ไม่แตะระบบจริง) และ `playwright` (browser จริงแบบ headless — ติดตั้งเพิ่ม: `pip install playwright && playwright install chromium`) — playwright ขับ browser ตัวแยก (isolated instance) ไม่แตะ desktop หรือ profile ของผู้ใช้, url allow-list เหลือ http/https/file เท่านั้น, url ที่มี username:password  встроенจะปฏิเสธ
 - vault: ไฟล์ 0600, grant ผูกกับ task + TTL, หมดอายุแล้ว resolve ไม่ได้, ค่าไม่ถูก echo หรือ log
 - `workforce-runner design <spec.json>` — สร้าง workflow ด้วยมือจาก action spec ที่มนุษย์เขียนเอง (click/type/fill/select/wait/extract + ชื่อ credential ใน vault) โดยไม่ต้องรอ observe — ทุก action ถูก validate ก่อนสร้าง draft
 - video recording ของ executor เป็น opt-in (`--video-dir`) สำหรับเดโม/ดีบักบน browser instance แยกเท่านั้น — ห้ามเปิดบนเครื่องที่มีผู้ใช้จริง (PDPA)
@@ -168,6 +171,19 @@ python tools/e2e_phase3_demo.py
 ```
 
 ต้องผ่าน 20 checks แล้ว exit 0
+
+### ชั้น Verify + Routine Discovery (เฟส 3.5)
+
+แนวคิดจาก 2 โปรเจกต์ภายนอกที่ implement เป็น native ในตัวระบบ (รายละเอียด + แหล่งอ้างอิง: [docs/integrations.md](docs/integrations.md)):
+
+- OpenAdapt (MIT): action ใน design spec ใส่ `verify` ได้ (หลัง action สำเร็จต้องอ่านหลักฐานกลับจากหน้า — ไม่เจอ = ผล `unverified` และ run หยุดทันที) และ `success_marker` ได้ (กัน submit ซ้ำ — marker มีอยู่แล้ว click จะถูกข้ามเป็น `skipped-duplicate`) ทุกครั้งที่ playwright executor รัน จะเขียน receipt แบบ hash chain + ลายเซ็น Ed25519 ลง `receipts.jsonl` (ติดตั้งแพ็กเกจลายเซ็น: `pip install -e ".[receipts]"`)
+- Robidium (Apache-2.0, University of Tartu): `workforce-miner routines` ค้น routine ที่ทำซ้ำจาก events ที่เก็บไว้ (ทนต่อ interruptions ระหว่างขั้นตอน + ให้คะแนน automatability + ตัดตัวซ้ำซ้อนออก) — ผลเป็นข้อเสนอเท่านั้น คนยังต้อง codify ผ่าน `workforce-runner design` และผ่าน approval gate ตามปกติ
+
+```
+workforce-miner routines --db events.db --min-support 3 --json routines.json
+workforce-runner verify-chain --registry registry/    # ตรวจว่า audit chain ไม่ถูกแก้ไข
+workforce-runner integrations                         # สถานะ integration ที่ติดตั้งอยู่
+```
 
 ### การ build เป็น .exe (บน Windows)
 
@@ -259,6 +275,18 @@ Details: [docs/architecture.md](docs/architecture.md)
       (`workforce-runner design <spec.json>`) codifies human-authored action
       specs without waiting for observation; opt-in video recording for
       demo/debug of the isolated browser (off by default — PDPA)
+- [x] Phase 3.5 — Verification layer (concepts adopted from OpenAdapt, MIT):
+      post-action read-back (`verify` field on design-spec actions — an
+      unverified write fails the run), duplicate-submit guard
+      (`success_marker` on clicks), chain-signed run receipts (SHA-256 hash
+      chain + optional Ed25519 via the `receipts` extra) and
+      `workforce-runner verify-chain` tamper checks — proven against a real
+      headless Chromium (verified pass, guarded skip, failed run)
+- [x] Phase 3.5 — Robidium-style routine discovery (method from the
+      University of Tartu tool, Apache-2.0, arXiv:2106.13446): frequent
+      app-sequence mining with gap tolerance, automatability scoring and
+      non-redundant aggregation → `workforce-miner routines` (candidates
+      only — humans still design and approve)
 - [ ] Phase 2 production store — PostgreSQL + MinIO for keyframe screenshots
 
 ### Try it without Windows (demo)

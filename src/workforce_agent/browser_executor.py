@@ -17,6 +17,16 @@ Safety model (enforced in code, not documentation):
   (lazy import; the core package never requires playwright)
 - fail-fast: the first error stops the run; completed actions are still
   recorded so the audit trail shows exactly how far it got
+
+Verification layer (concepts adopted from OpenAdapt, MIT — see verified.py):
+- commit-boundary read-back: an action carrying "verify" is only "ok" when
+  the observable evidence is found on the page afterwards; an unverified
+  write fails the run (stop instead of guessing)
+- duplicate-submit guard: a click carrying "success_marker" is skipped when
+  the marker already exists (the write already landed — never submit twice)
+- signed receipts: every executed run appends a chain-signed receipt to
+  receipts.jsonl next to runs.jsonl (verify with: workforce-runner
+  verify-chain --registry ...)
 """
 from __future__ import annotations
 
@@ -26,6 +36,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .runner import NotAvailableError
+from .verified import (ReceiptChain, marker_present, observe_readback,
+                       validate_verification_fields)
 
 # apps whose "launch" action means "make sure a browser context is ready"
 BROWSER_APPS = {
@@ -52,7 +64,7 @@ def check_url(url) -> str:
     authority = low.split("://", 1)[1].split("/", 1)[0]
     if "@" in authority:
         raise ValueError(
-            "url embeds credentials (user:***@host) — store secrets in the "
+            "url embeds credentials (user:pass@host) — store secrets in the "
             "vault and reference them by name instead")
     return u
 
@@ -158,6 +170,7 @@ class PlaywrightExecutor:
                 }
                 t0 = time.monotonic()
                 try:
+                    validate_verification_fields(act)
                     self._do_action(act, rec)
                 except NotAvailableError:
                     rec["duration_ms"] = int((time.monotonic() - t0) * 1000)
@@ -167,6 +180,19 @@ class PlaywrightExecutor:
                     rec["result"] = "error"
                     rec["detail"] = f"{type(exc).__name__}: {exc}"
                     status = "failed"
+                else:
+                    # commit-boundary verification: read the observable
+                    # evidence back instead of trusting "no exception raised"
+                    if rec.get("result") == "ok" and act.get("verify"):
+                        obs = observe_readback(self._page, act["verify"])
+                        rec["verify"] = obs
+                        if not obs["observed"]:
+                            rec["result"] = "unverified"
+                            rec["detail"] = (
+                                f"{rec.get('detail', '')}; read-back FAILED "
+                                f"({obs['check']})")
+                if rec.get("result") == "unverified":
+                    status = "failed"  # stop instead of guessing
                 rec["duration_ms"] = int((time.monotonic() - t0) * 1000)
                 records.append(rec)
                 if status == "failed":
@@ -197,6 +223,23 @@ class PlaywrightExecutor:
             "status": status,
             "video": video_path,
         }
+        # chain-signed receipt for this run (OpenAdapt-style audit receipt);
+        # records only — sanitized audit fields, never secret values
+        chain = ReceiptChain(runs_path.parent / "receipts.jsonl")
+        receipt = chain.append({
+            "kind": "run",
+            "run_id": run_id,
+            "plan_id": plan["plan_id"],
+            "workflow_id": plan["workflow_id"],
+            "executor": self.name,
+            "risk": plan["risk"],
+            "approved_by": (plan.get("approval") or {}).get("by"),
+            "status": status,
+            "actions": records,
+            "video": video_path,
+        })
+        run["receipt_hash"] = receipt["chain_hash"][:16]
+        run["receipt_signed"] = bool(receipt.get("signature"))
         runs_path.parent.mkdir(parents=True, exist_ok=True)
         with open(runs_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(run, ensure_ascii=False) + "\n")
@@ -233,6 +276,15 @@ class PlaywrightExecutor:
             if not str(sel or "").strip():
                 raise ValueError("click action requires 'selector'")
             page = self._ensure_page()
+            # duplicate-submit guard: if the success marker already exists the
+            # write already landed — skip instead of submitting twice
+            marker = act.get("success_marker")
+            if marker and marker_present(page, str(marker)):
+                rec["result"] = "skipped-duplicate"
+                rec["detail"] = (
+                    f"duplicate-submit guard: marker {str(marker)!r} already "
+                    "present — click skipped (write already landed)")
+                return
             page.click(sel, timeout=self.timeout_ms)
             rec["result"] = "ok"
             rec["detail"] = f"clicked {sel}"
