@@ -28,7 +28,8 @@ import time
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(
+        description="Windows UI verification harness (interactive desktop session)")
     ap.add_argument("--target-substring", default="mango",
                     help="window title substring to focus (case-insensitive)")
     ap.add_argument("--polls", type=int, default=6,
@@ -41,7 +42,7 @@ def main(argv=None) -> int:
                     help="WORKFORCE_AGENT_HOME for the --agent run")
     args = ap.parse_args(argv)
 
-    import uiautomation as auto
+    import uiautomation as auto  # type: ignore[import-not-found]  (Windows-only)
 
     needle = args.target_substring.lower()
     wins = auto.GetRootControl().GetChildren()
