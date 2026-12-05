@@ -235,7 +235,9 @@ Details: [docs/architecture.md](docs/architecture.md)
 - [x] Phase 1.5 — Browser URL capture (Chrome/Edge): address bar via UIA with
       locale fallbacks; URLs sanitized before disk AND re-sanitized server-side
       (query/fragment/userinfo always stripped); enable with
-      `capture_browser_url: true`. Live UIA validation pending Windows pilot
+      `capture_browser_url: true`. UIA capture validated on real Windows
+      (Windows Server 2019 + Chrome, live desktop session) — address-bar
+      readout + sanitize confirmed end-to-end; real-world pilot still pending
 - [x] Phase 3 — Automation runner (skeleton, dry-run): plan → risk
       classification → human approval gate with audit trail → dry-run
       executor writing runs.jsonl + per-workflow feedback stats; credential
