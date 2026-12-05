@@ -317,6 +317,8 @@ def cmd_run(args) -> int:
     for a in run["actions"]:
         detail = a.get("url") or a.get("target") or ""
         print(f"  {a['order']:>2}. {a['kind']:<9} {a.get('app',''):<14} {detail}  -> {a['result']}")
+    if run.get("video"):
+        print(f"  video recording: {run['video']}")
     print(f"approved_by={run['approved_by']}  logged to {runs_path(args.registry).name}")
     return 0
 

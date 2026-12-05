@@ -9,7 +9,10 @@ Safety model (enforced in code, not documentation):
 - URL allow-list: http, https, file only; javascript:/data:/other schemes and
   URLs embedding credentials (user:pass@host) are rejected before navigation
 - no screenshots, no video, no keystroke capture (PDPA policy): the audit
-  trail is text records in runs.jsonl only
+  trail is text records in runs.jsonl only. Exception: `video_dir` is an
+  opt-in flag for DEMO/DEBUG of the isolated browser only (it records the
+  agent's own synthetic pages, never user sessions) — never enable it on
+  observed machines or real user workflows
 - missing playwright package -> NotAvailableError with install instructions
   (lazy import; the core package never requires playwright)
 - fail-fast: the first error stops the run; completed actions are still
@@ -54,7 +57,8 @@ def check_url(url) -> str:
     return u
 
 
-def _default_launcher(headless: bool, launch_kwargs: dict):
+def _default_launcher(headless: bool, launch_kwargs: dict,
+                      video_dir: str | None = None):
     """Launch an isolated Playwright Chromium. Returns (page, cleanup)."""
     try:
         from playwright.sync_api import sync_playwright
@@ -62,7 +66,15 @@ def _default_launcher(headless: bool, launch_kwargs: dict):
         raise NotAvailableError(_INSTALL_HINT) from exc
     pw = sync_playwright().start()
     browser = pw.chromium.launch(headless=headless, **launch_kwargs)
-    page = browser.new_page()
+    if video_dir:
+        Path(video_dir).mkdir(parents=True, exist_ok=True)
+        context = browser.new_context(
+            viewport={"width": 1280, "height": 720},
+            record_video_dir=str(video_dir),
+            record_video_size={"width": 1280, "height": 720})
+        page = context.new_page()
+    else:
+        page = browser.new_page()
 
     def cleanup() -> None:
         try:
@@ -87,10 +99,16 @@ class PlaywrightExecutor:
     name = "playwright"
 
     def __init__(self, headless: bool = True, timeout_ms: int = 30000,
-                 launcher=None, launch_kwargs: dict | None = None):
+                 launcher=None, launch_kwargs: dict | None = None,
+                 video_dir: str | None = None):
         self.headless = headless
         self.timeout_ms = int(timeout_ms)
-        self.launcher = launcher or _default_launcher
+        self.video_dir = video_dir  # opt-in demo recording; None = off (PDPA)
+        if launcher is None:
+            self.launcher = (lambda h, kw:
+                             _default_launcher(h, kw, video_dir))
+        else:
+            self.launcher = launcher
         self.launch_kwargs = launch_kwargs or {}
         self._page = None
         self._cleanup = None
@@ -117,6 +135,7 @@ class PlaywrightExecutor:
     def execute(self, plan: dict, runs_path: Path) -> dict:
         records: list[dict] = []
         status = "completed"
+        video_path = None
         try:
             for act in plan["actions"]:
                 rec = {
@@ -141,6 +160,15 @@ class PlaywrightExecutor:
                 records.append(rec)
                 if status == "failed":
                     break  # fail-fast: stop at the first error
+            # capture the recording path while the page is still alive;
+            # playwright finalizes the file when the context closes
+            page = self._page
+            video = getattr(page, "video", None) if page is not None else None
+            if video is not None:
+                try:
+                    video_path = video.path()
+                except Exception:
+                    video_path = None
         finally:
             self.close()
 
@@ -156,6 +184,7 @@ class PlaywrightExecutor:
             "executed_at": datetime.now(timezone.utc).isoformat(),
             "actions": records,
             "status": status,
+            "video": video_path,
         }
         runs_path.parent.mkdir(parents=True, exist_ok=True)
         with open(runs_path, "a", encoding="utf-8") as f:

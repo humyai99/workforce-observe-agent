@@ -108,6 +108,7 @@ def test_happy_path_launch_navigate_extract(tmp_path):
     assert state["launched"] == (True, {})
     extract_detail = json.loads(run["actions"][3]["detail"])
     assert extract_detail["url"] == "https://example.com/fin"
+    assert run["video"] is None  # no recording unless video_dir is set
     # audit record on disk
     logged = json.loads(rp.read_text(encoding="utf-8").strip())
     assert logged["run_id"] == run["run_id"]
@@ -171,6 +172,27 @@ def test_unsupported_kind_does_not_fail(tmp_path):
     run = ex.execute(plan, runs_path(tmp_path / "registry"))
     assert run["status"] == "completed"
     assert run["actions"][0]["result"] == "unsupported"
+
+
+class FakeVideoPage(FakePage):
+    """Page that reports a recording path (playwright video support)."""
+
+    def __init__(self):
+        super().__init__()
+        self.video = type("FakeVideo", (), {
+            "path": lambda self: r"C:\demo\video-001.webm"})()
+
+
+def test_video_path_recorded_when_page_has_video(tmp_path):
+    page = FakeVideoPage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([{"order": 1, "kind": "navigate", "app": "chrome.exe",
+                       "url": "https://example.com/fin"}])
+    rp = runs_path(tmp_path / "registry")
+    run = ex.execute(plan, rp)
+    assert run["video"] == r"C:\demo\video-001.webm"
+    logged = json.loads(rp.read_text(encoding="utf-8").strip())
+    assert logged["video"] == r"C:\demo\video-001.webm"
 
 
 def test_wait_kind(tmp_path):
