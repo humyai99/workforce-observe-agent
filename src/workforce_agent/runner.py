@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,15 +34,26 @@ RISK_KEYWORDS = (
     # english (lowercased match)
     "submit", "pay", "payment", "send", "delete", "purchase", "checkout",
     "transfer", "confirm", "approve", "order", "upload", "publish",
+    "credential:",
     # thai
     "จ่าย", "ชำระเงิน", "ส่ง", "ลบ", "สั่งซื้อ", "ยืนยัน", "อนุมัติ", "โอน", "เผยแพร่",
 )
 
 
 def classify_risk(actions: list[dict]) -> tuple[str, list[str]]:
-    """Return ("low"|"high", reasons). Conservative: over-flag, never under."""
+    """Return ("low"|"high", reasons). Conservative: over-flag, never under.
+
+    Checks the credential FIELD explicitly (a vault reference always means
+    high risk) plus keyword matching over action values.
+    """
     reasons: list[str] = []
     for act in actions:
+        cred = str(act.get("credential") or "").strip()
+        if cred:
+            reasons.append(
+                f"credential '{cred}' in action {act.get('order')} "
+                f"({act.get('kind')})")
+            continue
         blob = " ".join(str(v) for v in act.values() if isinstance(v, str)).lower()
         for kw in RISK_KEYWORDS:
             if kw in blob:
@@ -52,27 +64,84 @@ def classify_risk(actions: list[dict]) -> tuple[str, list[str]]:
 
 # ---------------------------------------------------------------- plan
 
+ACTION_KINDS = ("launch", "navigate", "click", "type", "fill", "select",
+                "wait", "extract")
+
+
+def validate_action(act: dict) -> None:
+    """Schema-check one human-authored action. Raises ValueError."""
+    kind = act.get("kind")
+    if kind not in ACTION_KINDS:
+        raise ValueError(
+            f"unknown action kind: {kind!r} "
+            f"(allowed: {', '.join(ACTION_KINDS)})")
+    if kind == "navigate":
+        from .browser_executor import check_url  # lazy: avoid import cycle
+        check_url(act.get("url"))
+    if kind == "click":
+        if not str(act.get("selector") or "").strip():
+            raise ValueError("click action requires 'selector'")
+    if kind in ("type", "fill"):
+        if not str(act.get("selector") or "").strip():
+            raise ValueError(f"{kind} action requires 'selector'")
+        has_text = bool(str(act.get("text") or ""))
+        has_cred = bool(str(act.get("credential") or ""))
+        if has_text == has_cred:
+            raise ValueError(
+                f"{kind} action requires exactly one of 'text' or "
+                "'credential' (credential = vault NAME, never a secret value)")
+        if has_cred:
+            cred = str(act["credential"]).strip()
+            if not cred or cred.lower().startswith("credential:"):
+                raise ValueError(
+                    "credential must be a vault name (e.g. 'erp_user'), "
+                    "not 'credential:...' and not empty")
+    if kind == "select":
+        if not str(act.get("selector") or "").strip():
+            raise ValueError("select action requires 'selector'")
+        if act.get("value") in (None, ""):
+            raise ValueError("select action requires 'value'")
+    if kind == "wait":
+        try:
+            seconds = float(act.get("seconds") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("wait action 'seconds' must be a number")
+        if seconds <= 0 or seconds > 60:
+            raise ValueError("wait 'seconds' must be within (0, 60]")
+
+
 def build_plan(workflow: dict) -> dict:
-    """Turn an approved workflow draft into an execution plan."""
-    actions = []
-    for st in workflow["steps"]:
-        target = next(iter(st.get("titles") or {}), "")
-        actions.append({
-            "order": st["order"],
-            "kind": "launch",
-            "app": st["app"],
-            "target": target,
-        })
-        for url in st.get("urls") or []:
+    """Turn an approved workflow draft into an execution plan.
+
+    Two sources:
+    - mined workflows: launch/navigate actions derived from observed steps
+    - manually designed workflows ("actions" key): the authored action list
+      is used verbatim (after validation at design time)
+    """
+    if workflow.get("actions"):
+        actions = [dict(a) for a in workflow["actions"]]
+        digest_source = workflow["actions"]
+    else:
+        actions = []
+        for st in workflow["steps"]:
+            target = next(iter(st.get("titles") or {}), "")
             actions.append({
                 "order": st["order"],
-                "kind": "navigate",
+                "kind": "launch",
                 "app": st["app"],
-                "url": url,
+                "target": target,
             })
+            for url in st.get("urls") or []:
+                actions.append({
+                    "order": st["order"],
+                    "kind": "navigate",
+                    "app": st["app"],
+                    "url": url,
+                })
+        digest_source = workflow["steps"]
     risk, reasons = classify_risk(actions)
     digest = hashlib.sha256(
-        json.dumps(workflow["steps"], sort_keys=True).encode()).hexdigest()[:8]
+        json.dumps(digest_source, sort_keys=True).encode()).hexdigest()[:8]
     return {
         "plan_id": f"plan-{workflow['id']}-{digest}",
         "workflow_id": workflow["id"],
@@ -179,7 +248,7 @@ class DryRunExecutor:
             records.append({
                 "order": act["order"],
                 "kind": act["kind"],
-                "app": act.get("app"),
+                "app": act.get("app") or "",
                 "url": act.get("url"),
                 "target": act.get("target"),
                 "result": "simulated-ok",
@@ -201,12 +270,12 @@ class DryRunExecutor:
         return run
 
 
-def get_executor(name: str):
+def get_executor(name: str, vault_path=None):
     if name == DryRunExecutor.name:
         return DryRunExecutor()
     if name == "playwright":
         from .browser_executor import PlaywrightExecutor
-        return PlaywrightExecutor()
+        return PlaywrightExecutor(vault_path=vault_path)
     raise NotAvailableError(
         f"unknown executor '{name}' — available: 'dry-run' (always) and "
         "'playwright' (requires: pip install playwright && playwright "
@@ -219,7 +288,8 @@ def runs_path(registry_dir) -> Path:
     return Path(registry_dir) / "runs.jsonl"
 
 
-def run_workflow(registry_dir, plan_id: str, executor_name: str = "dry-run") -> dict:
+def run_workflow(registry_dir, plan_id: str, executor_name: str = "dry-run",
+                 vault_path=None) -> dict:
     """Full guarded execution: approved workflow -> plan -> gate -> execute."""
     plan = load_plan(registry_dir, plan_id)
 
@@ -232,7 +302,7 @@ def run_workflow(registry_dir, plan_id: str, executor_name: str = "dry-run") -> 
 
     check_gate(plan)  # human approval for high-risk plans
 
-    executor = get_executor(executor_name)
+    executor = get_executor(executor_name, vault_path=vault_path)
     rp = runs_path(registry_dir)
     run = executor.execute(plan, rp)
 
@@ -293,6 +363,59 @@ def cmd_plan(args) -> int:
     return 0
 
 
+def cmd_design(args) -> int:
+    """Create a workflow from a human-authored action spec (JSON file).
+
+    Observation tells us WHAT people do; design lets a human codify HOW the
+    automation should do it (click/type/fill/select/wait + vault credential
+    references). The spec never contains secret values — only vault names.
+    """
+    spec_path = Path(args.spec)
+    try:
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"REFUSED: cannot read spec {spec_path}: {exc}")
+        return 2
+    machine = str(spec.get("machine_id") or "").strip()
+    actions = spec.get("actions")
+    if not machine:
+        print("REFUSED: spec needs 'machine_id'")
+        return 2
+    if not isinstance(actions, list) or not actions:
+        print("REFUSED: spec needs a non-empty 'actions' list")
+        return 2
+    try:
+        for n, act in enumerate(actions, 1):
+            if not isinstance(act, dict):
+                raise ValueError(f"action #{n} must be an object")
+            act.setdefault("order", n)
+            validate_action(act)
+    except ValueError as exc:
+        print(f"REFUSED: {exc}")
+        return 2
+    now = datetime.now(timezone.utc).isoformat()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    draft = {
+        "id": f"wf-design-{machine}-{stamp}-{uuid.uuid4().hex[:6]}",
+        "machine_id": machine,
+        "created_at": now,
+        "status": "draft",
+        "source": "manual-design",
+        "session": {"start": now, "end": now, "events": 0},
+        "summary": " -> ".join(str(a.get("kind")) for a in actions)[:160],
+        "steps": [],
+        "actions": actions,
+        "design_note": str(spec.get("note") or ""),
+    }
+    miner.save_draft(args.registry, draft)
+    print(f"[design] {draft['id']}  actions={len(actions)}  "
+          f"source=manual-design")
+    print("  next steps:")
+    print(f"    workforce-miner approve {draft['id']} --registry {args.registry}")
+    print(f"    workforce-runner plan {draft['id']} --registry {args.registry}")
+    return 0
+
+
 def cmd_approve(args) -> int:
     plan = set_approval(args.registry, args.plan_id, "approved",
                         by=args.by, note=args.note or "")
@@ -309,14 +432,15 @@ def cmd_reject(args) -> int:
 
 def cmd_run(args) -> int:
     try:
-        run = run_workflow(args.registry, args.plan_id, args.executor)
+        run = run_workflow(args.registry, args.plan_id, args.executor,
+                           vault_path=args.vault_path)
     except (PermissionError, NotAvailableError, FileNotFoundError, ValueError) as exc:
         print(f"REFUSED: {exc}")
         return 2
     print(f"[run] {run['run_id']}  executor={run['executor']}  risk={run['risk']}")
     for a in run["actions"]:
         detail = a.get("url") or a.get("target") or ""
-        print(f"  {a['order']:>2}. {a['kind']:<9} {a.get('app',''):<14} {detail}  -> {a['result']}")
+        print(f"  {a['order']:>2}. {a['kind']:<9} {(a.get('app') or ''):<14} {detail}  -> {a['result']}")
     if run.get("video"):
         print(f"  video recording: {run['video']}")
     print(f"approved_by={run['approved_by']}  logged to {runs_path(args.registry).name}")
@@ -404,6 +528,14 @@ def main(argv=None) -> int:
                    help="credential NAME to reference in the plan (never a secret value)")
     p.set_defaults(func=cmd_plan)
 
+    p = sub.add_parser(
+        "design",
+        help="create a workflow from a human-authored action spec (JSON file)")
+    p.add_argument("spec",
+                   help="spec JSON: {machine_id, note, actions:[{kind,...}]}")
+    p.add_argument("--registry", default="registry")
+    p.set_defaults(func=cmd_design)
+
     for name, fn in (("approve", cmd_approve), ("reject", cmd_reject)):
         p = sub.add_parser(name, help=f"human {name} on a plan")
         p.add_argument("plan_id")
@@ -418,6 +550,9 @@ def main(argv=None) -> int:
     p.add_argument("--executor", default="dry-run",
                    help="dry-run (default, always available) or playwright "
                         "(requires pip install playwright)")
+    p.add_argument("--vault-path", default=None,
+                   help="credential vault for actions that reference a "
+                        "credential NAME (default: agent home vault.json)")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("list", help="list plans")
@@ -449,6 +584,9 @@ def main(argv=None) -> int:
             args.vault_path = default_vault_path()
         if args.vault_cmd in ("store", "issue") and not args.name:
             ap.error(f"vault {args.vault_cmd} requires a credential name")
+    if args.cmd == "run" and args.vault_path is None:
+        from .vault import default_vault_path
+        args.vault_path = default_vault_path()
     return args.func(args)
 
 

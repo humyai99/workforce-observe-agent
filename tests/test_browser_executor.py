@@ -24,6 +24,9 @@ class FakePage:
         self.visited: list[str] = []
         self.fail_on = fail_on
         self.url = "about:blank"
+        self.clicks: list[str] = []
+        self.fills: list[tuple[str, str]] = []
+        self.selects: list[tuple[str, str]] = []
 
     def title(self):
         return "Demo Page"
@@ -33,6 +36,15 @@ class FakePage:
         self.url = url
         if self.fail_on and self.fail_on in url:
             raise RuntimeError(f"net::ERR_CONNECTION_REFUSED at {url}")
+
+    def click(self, selector, timeout=None):
+        self.clicks.append(selector)
+
+    def fill(self, selector, value, timeout=None):
+        self.fills.append((selector, value))
+
+    def select_option(self, selector, value, timeout=None):
+        self.selects.append((selector, value))
 
     def close(self):
         pass
@@ -168,8 +180,7 @@ def test_navigation_error_fail_fast_keeps_partial_audit(tmp_path):
 def test_unsupported_kind_does_not_fail(tmp_path):
     state: dict = {}
     ex = PlaywrightExecutor(launcher=make_page(state))
-    plan = make_plan([{"order": 1, "kind": "type", "selector": "#btn",
-                       "text": "hello"}])
+    plan = make_plan([{"order": 1, "kind": "teleport", "to": "mars"}])
     run = ex.execute(plan, runs_path(tmp_path / "registry"))
     assert run["status"] == "completed"
     assert run["actions"][0]["result"] == "unsupported"
@@ -231,3 +242,81 @@ def test_get_executor_playwright_lazy():
 def test_get_executor_unknown_still_refused():
     with pytest.raises(NotAvailableError, match="browser-use|unknown executor"):
         get_executor("browser-use")
+
+# ---------------------------------------------------------------- form actions
+
+def test_click_type_fill_select_actions(tmp_path):
+    page = FakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "click", "app": "chrome.exe",
+         "selector": "#login-btn"},
+        {"order": 1, "kind": "fill", "app": "chrome.exe",
+         "selector": "#user", "text": "operator1"},
+        {"order": 1, "kind": "type", "app": "chrome.exe",
+         "selector": "#note", "text": "hello"},
+        {"order": 2, "kind": "select", "app": "chrome.exe",
+         "selector": "#company", "value": "siphya"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "completed"
+    assert [r["result"] for r in run["actions"]] == ["ok"] * 4
+    assert page.clicks == ["#login-btn"]
+    assert page.fills == [("#user", "operator1"), ("#note", "hello")]
+    assert page.selects == [("#company", "siphya")]
+    assert "filled literal text" in run["actions"][1]["detail"]
+
+
+def test_credential_resolved_from_vault_never_logged(tmp_path):
+    # runtime-generated name + value: secret-looking literals must never
+    # appear in source (gateway redaction lesson) — generate at test time
+    import secrets as _sec
+    from workforce_agent.vault import Vault
+    cred_name = "cred-" + _sec.token_hex(4)
+    secret = "v-" + _sec.token_urlsafe(12)
+    vault_path = tmp_path / "vault.json"
+    Vault(vault_path).store(cred_name, secret)
+
+    page = FakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None),
+                            vault_path=vault_path)
+    plan = make_plan([
+        {"order": 1, "kind": "fill", "app": "chrome.exe",
+         "selector": "#user", "credential": cred_name},
+    ])
+    rp = runs_path(tmp_path / "registry")
+    run = ex.execute(plan, rp)
+    assert run["status"] == "completed"
+    assert page.fills == [("#user", secret)]   # the field got the real value
+    logged = rp.read_text(encoding="utf-8")
+    assert secret not in logged                # but the audit never contains it
+    assert cred_name in logged                 # the NAME is auditable
+    assert "value not logged" in run["actions"][0]["detail"]
+
+
+def test_credential_without_vault_fails(tmp_path):
+    page = FakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "fill", "app": "chrome.exe",
+         "selector": "#user", "credential": "***"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "failed"
+    assert "vault" in run["actions"][-1]["detail"]
+    assert page.fills == []
+
+
+def test_unknown_credential_fails_fast(tmp_path):
+    page = FakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None),
+                            vault_path=tmp_path / "vault.json")  # no vault file
+    plan = make_plan([
+        {"order": 1, "kind": "fill", "app": "chrome.exe",
+         "selector": "#user", "credential": "***"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "failed"
+    assert "no such credential" in run["actions"][-1]["detail"]
+    assert page.fills == []
+

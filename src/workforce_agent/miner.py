@@ -257,24 +257,34 @@ def set_status(registry_dir, wf_id: str, status: str,
 
 
 def render_markdown(draft: dict) -> str:
+    sess = draft.get("session") or {"start": "?", "end": "?", "events": 0}
     lines = [
         f"# Workflow draft: {draft['id']}",
         "",
         f"- machine: {draft['machine_id']}",
         f"- status: **{draft['status']}**",
         f"- source: {draft['source']}",
-        f"- session: {draft['session']['start']} -> {draft['session']['end']}"
-        f" ({draft['session']['events']} events)",
+        f"- session: {sess['start']} -> {sess['end']}"
+        f" ({sess['events']} events)",
         f"- summary: {draft['summary']}",
     ]
     if draft.get("narrative"):
         lines += ["", "## LLM narrative", "", draft["narrative"]]
-    lines += ["", "## Steps", ""]
-    for st in draft["steps"]:
-        titles = ", ".join(st["titles"]) or "(no title)"
-        lines.append(
-            f"{st['order']}. **{st['app']}** — {titles} "
-            f"({st['count']} events, {st['duration_sec']}s)")
+    if draft.get("actions"):
+        lines += ["", "## Actions (manual design)", ""]
+        for n, a in enumerate(draft["actions"], 1):
+            detail = (a.get("url") or a.get("selector")
+                      or a.get("app") or a.get("kind"))
+            cred = a.get("credential")
+            suffix = f" (vault: {cred})" if cred else ""
+            lines.append(f"{n}. **{a.get('kind')}** — {detail}{suffix}")
+    else:
+        lines += ["", "## Steps", ""]
+        for st in draft["steps"]:
+            titles = ", ".join(st["titles"]) or "(no title)"
+            lines.append(
+                f"{st['order']}. **{st['app']}** — {titles} "
+                f"({st['count']} events, {st['duration_sec']}s)")
     if draft.get("review_note"):
         lines += ["", f"## Review note ({draft.get('reviewer', '?')})", "",
                   draft["review_note"]]

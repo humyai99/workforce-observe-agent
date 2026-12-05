@@ -100,10 +100,16 @@ class PlaywrightExecutor:
 
     def __init__(self, headless: bool = True, timeout_ms: int = 30000,
                  launcher=None, launch_kwargs: dict | None = None,
-                 video_dir: str | None = None):
+                 video_dir: str | None = None, vault_path=None,
+                 grant_ttl_sec: float = 300.0):
         self.headless = headless
         self.timeout_ms = int(timeout_ms)
         self.video_dir = video_dir  # opt-in demo recording; None = off (PDPA)
+        self.grant_ttl_sec = float(grant_ttl_sec)
+        self.vault = None
+        if vault_path is not None:
+            from .vault import Vault
+            self.vault = Vault(vault_path)
         if launcher is None:
             self.launcher = (lambda h, kw:
                              _default_launcher(h, kw, video_dir))
@@ -112,6 +118,7 @@ class PlaywrightExecutor:
         self.launch_kwargs = launch_kwargs or {}
         self._page = None
         self._cleanup = None
+        self._task_id = None
 
     # ------------------------------------------------------------ lifecycle
 
@@ -136,6 +143,10 @@ class PlaywrightExecutor:
         records: list[dict] = []
         status = "completed"
         video_path = None
+        run_id = (f"run-{plan['plan_id']}-"
+                  f"{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}")
+        # vault grants are bound to this task id for the whole run
+        self._task_id = run_id
         try:
             for act in plan["actions"]:
                 rec = {
@@ -174,8 +185,7 @@ class PlaywrightExecutor:
             self.close()
 
         run = {
-            "run_id": (f"run-{plan['plan_id']}-"
-                       f"{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"),
+            "run_id": run_id,
             "plan_id": plan["plan_id"],
             "workflow_id": plan["workflow_id"],
             "executor": self.name,
@@ -218,6 +228,33 @@ class PlaywrightExecutor:
             time.sleep(min(seconds, 60.0))
             rec["result"] = "ok"
             rec["detail"] = f"waited {seconds}s"
+        elif kind == "click":
+            sel = act.get("selector")
+            if not str(sel or "").strip():
+                raise ValueError("click action requires 'selector'")
+            page = self._ensure_page()
+            page.click(sel, timeout=self.timeout_ms)
+            rec["result"] = "ok"
+            rec["detail"] = f"clicked {sel}"
+        elif kind in ("type", "fill"):
+            sel = act.get("selector")
+            if not str(sel or "").strip():
+                raise ValueError(f"{kind} action requires 'selector'")
+            value, detail = self._resolve_field_text(act)
+            page = self._ensure_page()
+            page.fill(sel, value, timeout=self.timeout_ms)
+            rec["result"] = "ok"
+            rec["detail"] = detail
+        elif kind == "select":
+            sel = act.get("selector")
+            val = act.get("value")
+            if not str(sel or "").strip() or val in (None, ""):
+                raise ValueError(
+                    "select action requires 'selector' and 'value'")
+            page = self._ensure_page()
+            page.select_option(sel, str(val), timeout=self.timeout_ms)
+            rec["result"] = "ok"
+            rec["detail"] = f"selected '{val}' in {sel}"
         elif kind == "extract":
             page = self._ensure_page()
             rec["result"] = "ok"
@@ -226,3 +263,32 @@ class PlaywrightExecutor:
         else:
             rec["result"] = "unsupported"
             rec["detail"] = f"kind '{kind}' is not implemented"
+
+    def _resolve_field_text(self, act: dict) -> tuple[str, str]:
+        """Return (value, audit-detail) for type/fill actions.
+
+        Text sources, in order:
+        1. literal "text" (non-secret values only — never put secrets here)
+        2. "credential": a vault NAME — a fresh short-lived grant is issued
+           for this run's task id, resolved once, and the value is NEVER
+           written to the audit record (only the name appears in detail)
+        VaultError (unknown/expired credential) propagates -> fail-fast.
+        """
+        text = act.get("text")
+        if text is not None and str(text) != "":
+            return str(text), "filled literal text"
+        cred = str(act.get("credential") or "").strip()
+        if not cred:
+            raise ValueError(
+                "type/fill requires 'text' or 'credential' (vault name)")
+        if self.vault is None:
+            raise ValueError(
+                f"action references credential '{cred}' but no vault is "
+                "configured — run with --vault-path (or store the credential "
+                "first: workforce-runner vault store <name>)")
+        grant_id = self.vault.issue(
+            cred, task_id=self._task_id or "adhoc",
+            ttl_sec=self.grant_ttl_sec)
+        value = self.vault.resolve(grant_id)  # NEVER log `value`
+        return value, (f"filled from vault credential:{cred} "
+                       "(value not logged)")
