@@ -296,7 +296,18 @@ def cmd_upload(args) -> int:
     return 0 if ok == len(files) else 2
 
 
+def _utf8_console() -> None:
+    """Windows consoles default to a legacy code page (cp1252/cp874) that
+    cannot print Thai or symbols — force UTF-8 and never crash on output."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_console()
     parser = argparse.ArgumentParser(
         prog="workforce-agent",
         description="Privacy-first endpoint observation agent (observe -> learn -> automate)",
