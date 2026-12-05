@@ -166,7 +166,8 @@ class PlaywrightExecutor:
             video = getattr(page, "video", None) if page is not None else None
             if video is not None:
                 try:
-                    video_path = video.path()
+                    # playwright returns a Path object — coerce to str for JSON
+                    video_path = str(video.path())
                 except Exception:
                     video_path = None
         finally:

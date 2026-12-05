@@ -7,6 +7,7 @@ url allow-list, fail-fast, audit records, lazy import behaviour.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -175,12 +176,17 @@ def test_unsupported_kind_does_not_fail(tmp_path):
 
 
 class FakeVideoPage(FakePage):
-    """Page that reports a recording path (playwright video support)."""
+    """Page that reports a recording path (playwright video support).
+
+    playwright returns a Path object, not str — the fake mimics that so the
+    JSON-serialisation path is covered (a real WindowsPath bug was caught
+    this way on DATABASE-AI).
+    """
 
     def __init__(self):
         super().__init__()
         self.video = type("FakeVideo", (), {
-            "path": lambda self: r"C:\demo\video-001.webm"})()
+            "path": lambda self: Path(r"C:\demo\video-001.webm")})()
 
 
 def test_video_path_recorded_when_page_has_video(tmp_path):
