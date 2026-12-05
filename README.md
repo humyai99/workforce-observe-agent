@@ -8,8 +8,10 @@ Privacy-first endpoint observation agent — เฟสแรกของแพ�
 app ไหนเปิดอยู่, หน้าต่างอะไร, สถานะ idle — เพื่อวิเคราะห์ว่าคนทำงานอะไรซ้ำๆ
 และควร automatize ส่วนไหน **ไม่เก็บ keystroke, ไม่ record จอ, ไม่แตะ password**
 
-> สถานะ: เฟส 1 (endpoint agent) + เฟส 2 (ingest server + workflow miner) พร้อมใช้งาน
-> เฟสนำ go: Browser URL capture, production store (PostgreSQL/MinIO) และ Automation Runner ดูใน [Roadmap](#roadmap)
+> สถานะ: ครบทุกเฟส — เฟส 1 (endpoint agent) + เฟส 1.5 (browser URL capture)
+> + เฟส 2 (ingest server + workflow miner) + เฟส 3 (automation runner + Playwright
+> browser executor + manual design + opt-in video recording)
+> คู่มือวิธีใช้ฉบับเต็ม (ไทย): [docs/usage.md](docs/usage.md) | รายการที่เหลือ: ดู [Roadmap](#roadmap)
 
 ---
 
@@ -120,7 +122,7 @@ LLM enrichment (ใส่เพิ่มได้, optional) — ตั้ง en
 python tools/e2e_phase2_demo.py
 ```
 
-ต้องผ่าน 15 checks แล้ว exit 0
+ต้องผ่าน 17 checks (รวม URL sanitize) แล้ว exit 0
 
 ### ฝั่ง Runner (เฟส 3)
 
@@ -155,6 +157,8 @@ workforce-runner vault prune
 - high risk ต้องมี human approval record (ใคร/เมื่อไหร่/เหตุผล) — ไม่มีไม่รัน แม้แต่ dry-run
 - executor มี 2 ตัว: `dry-run` (ค่าเริ่มต้น — จำลองอย่างเดียว ไม่แตะระบบจริง) และ `playwright` (browser จริงแบบ headless — ติดตั้งเพิ่ม: `pip install playwright && playwright install chromium`) — playwrightขับ browser ตัวแยก (isolated instance) ไม่แตะ desktop หรือ profile ของผู้ใช้, url allow-list เหลือ http/https/file เท่านั้น, url ที่มี username:password  встроенจะปฏิเสธ
 - vault: ไฟล์ 0600, grant ผูกกับ task + TTL, หมดอายุแล้ว resolve ไม่ได้, ค่าไม่ถูก echo หรือ log
+- `workforce-runner design <spec.json>` — สร้าง workflow ด้วยมือจาก action spec ที่มนุษย์เขียนเอง (click/type/fill/select/wait/extract + ชื่อ credential ใน vault) โดยไม่ต้องรอ observe — ทุก action ถูก validate ก่อนสร้าง draft
+- video recording ของ executor เป็น opt-in (`--video-dir`) สำหรับเดโม/ดีบักบน browser instance แยกเท่านั้น — ห้ามเปิดบนเครื่องที่มีผู้ใช้จริง (PDPA)
 - ทุก execution ลง runs.jsonl; คำสั่ง feedback สรุปจำนวนรัน/สำเร็จต่อ workflow
 
 ตรวจครบวงจรเฟส 3 (mine → gate → approve → execute → vault → feedback):
@@ -193,7 +197,9 @@ Employee activity monitoring is personal-data processing under Thailand's PDPA
 - credential-window exclusion enforced before anything touches disk
 - configurable retention with automatic pruning
 
-See [docs/privacy-pdpa.md](docs/privacy-pdpa.md) for the compliance checklist.
+See [docs/privacy-pdpa.md](docs/privacy-pdpa.md) for the compliance checklist,
+and [docs/usage.md](docs/usage.md) for the complete Thai usage guide (all
+phases, CLI reference, exe build, troubleshooting).
 
 ### Install
 
@@ -247,8 +253,13 @@ Details: [docs/architecture.md](docs/architecture.md)
       credentials rejected, fail-fast with partial audit; optional dependency
       (`pip install playwright && playwright install chromium`); validated
       against a fake page in CI and a real headless browser on Windows
+- [x] Click/type/fill/select actions in the browser executor — form/login flows
+      via vault credential references (spec holds the NAME only; secret values
+      never touch specs, plans, or logs); manual-design CLI
+      (`workforce-runner design <spec.json>`) codifies human-authored action
+      specs without waiting for observation; opt-in video recording for
+      demo/debug of the isolated browser (off by default — PDPA)
 - [ ] Phase 2 production store — PostgreSQL + MinIO for keyframe screenshots
-- [ ] Click/type/form actions in the browser executor (login flows via vault)
 
 ### Try it without Windows (demo)
 
@@ -265,7 +276,7 @@ Full end-to-end checks:
 
 ```bash
 python tools/e2e_demo.py         # phase 1: 12 checks, exit 0 = all passed
-python tools/e2e_phase2_demo.py  # phase 2: 15 checks (server + agent + mine + review)
+python tools/e2e_phase2_demo.py  # phase 2: 17 checks (server + agent + mine + review + url sanitize)
 ```
 
 ### Server side (phase 2)
