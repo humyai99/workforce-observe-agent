@@ -1,0 +1,52 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[windows,tray,dev]" pyinstaller
+      - name: Tests (Windows)
+        run: pytest -q
+      - name: Build exe
+        shell: cmd
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name WorkforceAgent --paths src ^
+            --hidden-import win32process --hidden-import win32api --hidden-import win32con ^
+            --hidden-import pystray._win32 --collect-all uiautomation ^
+            --add-data "src/workforce_agent/review_static;workforce_agent/review_static" ^
+            packaging\entry_app.py
+          pyinstaller --noconfirm --onefile --console --name workforce-agent --paths src ^
+            --hidden-import win32process --hidden-import win32api --hidden-import win32con ^
+            --collect-all uiautomation ^
+            packaging\entry_windows.py
+      - name: Smoke test
+        shell: cmd
+        run: |
+          dist\workforce-agent.exe --help
+          set WORKFORCE_AGENT_HOME=%RUNNER_TEMP%\wfa
+          dist\workforce-agent.exe consent --grant --with-actions
+          dist\workforce-agent.exe record --config config.example.yaml --simulate --duration-sec 3
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pkg | Out-Null
+          Copy-Item dist\WorkforceAgent.exe, dist\workforce-agent.exe, config.example.yaml pkg\
+          Copy-Item docs\usage.md pkg\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WorkforceAgent-windows
+          path: pkg
+          retention-days: 14
