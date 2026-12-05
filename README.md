@@ -183,6 +183,23 @@ python tools/e2e_phase3_demo.py
 ![consent](docs/images/app_consent.png)
 ![my data](docs/images/app_my_data.png)
 
+### Web UI สำหรับหัวหน้างาน/ผู้ตรวจ
+
+```bash
+export WORKFORCE_REVIEW_TOKEN="$(openssl rand -hex 24)"
+workforce-review serve --registry registry/ --vault vault.json --port 8780
+# เปิด http://127.0.0.1:8780 แล้วใส่ token
+```
+
+- นำเข้า spec ที่ export จากเครื่องพนักงาน → แก้ขั้นตอน (เพิ่ม/ลบ/สลับ, เลือกค่าคงที่หรือ credential จาก vault)
+- อนุมัติ/ปฏิเสธ workflow → สร้างแผน → อนุมัติแผนเสี่ยงสูง → ทดลองรัน (dry-run) → ดูประวัติ
+- กฎที่บังคับฝั่ง server: ทุกการเปลี่ยนแปลงต้องมีชื่อผู้ตรวจ; แก้ขั้นตอนแล้วกลับเป็น "รอตรวจ" (มี edit history);
+  `{{FIELD:...}}` ที่ยังไม่กำหนดค่า → อนุมัติไม่ได้; credential ต้องมีอยู่จริงใน vault (หน้าเว็บเห็นแค่ชื่อ ไม่เห็นค่า);
+  รันจริง (Playwright) จากหน้าเว็บได้เฉพาะเมื่อเปิด `--allow-real-run`
+- ค่าเริ่มต้นฟังแค่ 127.0.0.1 — ถ้าจะเปิดให้คนใน LAN ใช้ ให้วางหลัง reverse proxy ที่มี HTTPS
+
+![review](docs/images/review_approved.png)
+
 ### บันทึกขั้นตอนอัตโนมัติ (auto action recording)
 
 เก็บว่าผู้ใช้ **กดปุ่ม/ลิงก์ไหน, กรอกช่องไหน, เลือกตัวเลือกอะไร** ใน app ที่อนุญาต

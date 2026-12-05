@@ -28,9 +28,13 @@ workforce-agent = "workforce_agent.cli:main"
 workforce-server = "workforce_agent.server:main"
 workforce-miner = "workforce_agent.miner:main"
 workforce-runner = "workforce_agent.runner:main"
+workforce-review = "workforce_agent.review_web:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+workforce_agent = ["review_static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

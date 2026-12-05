@@ -369,36 +369,29 @@ def cmd_plan(args) -> int:
     return 0
 
 
-def cmd_design(args) -> int:
-    """Create a workflow from a human-authored action spec (JSON file).
-
-    Observation tells us WHAT people do; design lets a human codify HOW the
-    automation should do it (click/type/fill/select/wait + vault credential
-    references). The spec never contains secret values — only vault names.
-    """
-    spec_path = Path(args.spec)
-    try:
-        spec = json.loads(spec_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        print(f"REFUSED: cannot read spec {spec_path}: {exc}")
-        return 2
-    machine = str(spec.get("machine_id") or "").strip()
-    actions = spec.get("actions")
-    if not machine:
-        print("REFUSED: spec needs 'machine_id'")
-        return 2
+def validate_actions(actions) -> list[dict]:
+    """Validate an authored action list in place (adds 'order'). Raises ValueError."""
     if not isinstance(actions, list) or not actions:
-        print("REFUSED: spec needs a non-empty 'actions' list")
-        return 2
-    try:
-        for n, act in enumerate(actions, 1):
-            if not isinstance(act, dict):
-                raise ValueError(f"action #{n} must be an object")
-            act.setdefault("order", n)
-            validate_action(act)
-    except ValueError as exc:
-        print(f"REFUSED: {exc}")
-        return 2
+        raise ValueError("spec needs a non-empty 'actions' list")
+    for n, act in enumerate(actions, 1):
+        if not isinstance(act, dict):
+            raise ValueError(f"action #{n} must be an object")
+        act["order"] = n
+        validate_action(act)
+    return actions
+
+
+def create_design(registry_dir, spec: dict) -> dict:
+    """Create a draft workflow from a human-authored spec. Raises ValueError."""
+    if not isinstance(spec, dict):
+        raise ValueError("spec must be a JSON object")
+    machine = str(spec.get("machine_id") or "").strip()
+    if not machine:
+        raise ValueError("spec needs 'machine_id'")
+    safe = "".join(c for c in machine if c.isalnum() or c in "-_")
+    if safe != machine:
+        raise ValueError("machine_id may contain only letters, digits, - and _")
+    actions = validate_actions(spec.get("actions"))
     now = datetime.now(timezone.utc).isoformat()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     draft = {
@@ -413,8 +406,31 @@ def cmd_design(args) -> int:
         "actions": actions,
         "design_note": str(spec.get("note") or ""),
     }
-    miner.save_draft(args.registry, draft)
-    print(f"[design] {draft['id']}  actions={len(actions)}  "
+    if spec.get("skipped"):
+        draft["skipped"] = spec["skipped"]
+    miner.save_draft(registry_dir, draft)
+    return draft
+
+
+def cmd_design(args) -> int:
+    """Create a workflow from a human-authored action spec (JSON file).
+
+    Observation tells us WHAT people do; design lets a human codify HOW the
+    automation should do it (click/type/fill/select/wait + vault credential
+    references). The spec never contains secret values — only vault names.
+    """
+    spec_path = Path(args.spec)
+    try:
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"REFUSED: cannot read spec {spec_path}: {exc}")
+        return 2
+    try:
+        draft = create_design(args.registry, spec)
+    except ValueError as exc:
+        print(f"REFUSED: {exc}")
+        return 2
+    print(f"[design] {draft['id']}  actions={len(draft['actions'])}  "
           f"source=manual-design")
     print("  next steps:")
     print(f"    workforce-miner approve {draft['id']} --registry {args.registry}")

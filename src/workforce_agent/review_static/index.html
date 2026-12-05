@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workforce — ตรวจและแก้ workflow</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Workforce <span>ตรวจและแก้ workflow</span></h1>
+  <div class="who">
+    <label>ชื่อผู้ตรวจ <input id="by" placeholder="เช่น สมชาย (IT)" autocomplete="name"></label>
+    <button id="logout" class="ghost">ออกจากระบบ</button>
+  </div>
+</header>
+
+<section id="login" class="card narrow" hidden>
+  <h2>เข้าสู่ระบบ</h2>
+  <p>ใส่ access token ที่ผู้ดูแลระบบให้มา</p>
+  <form id="login-form">
+    <input id="token" type="password" autocomplete="current-password" placeholder="access token">
+    <button type="submit">เข้าสู่ระบบ</button>
+  </form>
+  <p id="login-error" class="error"></p>
+</section>
+
+<main id="main" hidden>
+  <aside class="card">
+    <div class="row between">
+      <h2>Workflows</h2>
+      <label class="button small">นำเข้า spec<input id="import" type="file" accept=".json,application/json" hidden></label>
+    </div>
+    <div class="filters" id="filters">
+      <button data-f="all" class="chip on">ทั้งหมด</button>
+      <button data-f="draft" class="chip">รอตรวจ</button>
+      <button data-f="approved" class="chip">อนุมัติแล้ว</button>
+      <button data-f="rejected" class="chip">ปฏิเสธ</button>
+    </div>
+    <ul id="wf-list" class="list"></ul>
+  </aside>
+
+  <section id="detail" class="card">
+    <p class="muted">เลือก workflow ทางซ้าย หรือกด "นำเข้า spec" เพื่อเพิ่มจากไฟล์ที่ export จากเครื่องพนักงาน</p>
+  </section>
+</main>
+
+<div id="toast" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>
