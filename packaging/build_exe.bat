@@ -19,7 +19,7 @@ if not exist .venv-build (
 call .venv-build\Scripts\activate.bat
 
 echo Installing dependencies...
-pip install -q -e ".[windows]" pyinstaller
+pip install -q -e ".[windows,tray]" pyinstaller
 if errorlevel 1 (
   echo [error] dependency install failed
   exit /b 1
@@ -38,7 +38,22 @@ if errorlevel 1 (
   exit /b 1
 )
 
+echo Building employee app - windowed, no console...
+pyinstaller --onefile --windowed --name WorkforceAgent ^
+  --paths src ^
+  --hidden-import win32process ^
+  --hidden-import win32api ^
+  --hidden-import win32con ^
+  --hidden-import pystray._win32 ^
+  --collect-all uiautomation ^
+  packaging\entry_app.py
+if errorlevel 1 (
+  echo [error] PyInstaller build failed - app
+  exit /b 1
+)
+
 echo.
+echo Done: dist\WorkforceAgent.exe - employee app: consent window + tray
 echo Done: dist\workforce-agent.exe
 echo Quick check:
 echo   dist\workforce-agent.exe consent --grant

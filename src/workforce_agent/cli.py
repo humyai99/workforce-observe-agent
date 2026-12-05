@@ -28,8 +28,7 @@ def cmd_run(args) -> int:
     from .buffer import EventBuffer
     from .config import load_config
     from .consent import ConsentManager
-    from .privacy import PrivacyFilter, is_sensitive_text
-    from .url_capture import capture_url_for_app
+    from .privacy import PrivacyFilter
 
     cfg = load_config(args.config)
     consent = ConsentManager(default_base_dir())
@@ -59,10 +58,30 @@ def cmd_run(args) -> int:
     if getattr(args, "duration_sec", 0):
         deadline = time.monotonic() + args.duration_sec
 
+    try:
+        collect_loop(cfg, collector, flt, buf, deadline=deadline)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        return 0
+    if deadline is not None:
+        print("Done (--duration-sec reached).")
+    return 0
+
+
+def collect_loop(cfg, collector, flt, buf, deadline=None, stop=None,
+                 paused=None) -> None:
+    """Sample activity until deadline (monotonic) or stop() / paused() say so."""
+    from .privacy import is_sensitive_text
+    from .url_capture import capture_url_for_app
+
     while True:
         if deadline is not None and time.monotonic() >= deadline:
-            print("Done (--duration-sec reached).")
-            return 0
+            return
+        if stop is not None and stop():
+            return
+        if paused is not None and paused():
+            time.sleep(cfg.poll_interval_sec)
+            continue
         try:
             ev = collector()
             if ev:
@@ -76,9 +95,6 @@ def cmd_run(args) -> int:
                         ev["url"] = url
                 if flt.allow_event(ev):
                     buf.write(ev)
-        except KeyboardInterrupt:
-            print("\nStopped.")
-            return 0
         except Exception as exc:  # keep the loop alive on transient errors
             print(f"[warn] {exc}", file=sys.stderr)
         time.sleep(cfg.poll_interval_sec)
@@ -213,6 +229,17 @@ def cmd_export_spec(args) -> int:
     return 0
 
 
+def cmd_app(args) -> int:
+    """Employee desktop app (consent window + tray). Needs tkinter + pystray."""
+    try:
+        from .desktop_gui import run_app
+    except ImportError as exc:
+        print(f"[error] desktop app needs: pip install -e \".[tray]\" ({exc})")
+        return 1
+    cfg = Path(args.config) if args.config else None
+    return run_app(default_base_dir(), cfg, simulate=args.simulate)
+
+
 def cmd_consent(args) -> int:
     from .consent import ConsentManager
 
@@ -296,6 +323,12 @@ def main(argv: list[str] | None = None) -> int:
     p_consent.add_argument("--with-actions", action="store_true",
                            help="also consent to UI action recording (record)")
     p_consent.set_defaults(func=cmd_consent)
+
+    p_app = sub.add_parser("app", help="employee desktop app (consent + tray)")
+    p_app.add_argument("--config", default="",
+                       help="config path (default: <agent home>/config.yaml)")
+    p_app.add_argument("--simulate", action="store_true")
+    p_app.set_defaults(func=cmd_app)
 
     p_rec = sub.add_parser("record", help="auto-record UI actions in allowed apps")
     p_rec.add_argument("--config", default="config.yaml")
