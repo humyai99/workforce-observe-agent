@@ -136,6 +136,47 @@ def test_stats_requires_token_when_auth_on(live_server):
     assert exc.value.code == 401
 
 
+def test_ingest_sanitizes_url_server_side(live_server):
+    # defense in depth: even a malicious/buggy client cannot store query tokens
+    events = _mk_events(3)
+    events[0]["url"] = "https://m.corp/FIN?sessionid=***"
+    events[1]["url"] = "https://user:***@m.corp/x"
+    events[2]["url"] = "file:///C:/secret.xlsx"
+    status, body = _post(live_server["url"], live_server["token"],
+                         {"machine_id": "PC-01", "events": events})
+    assert body["count"] == 3
+
+    import sqlite3
+    conn = sqlite3.connect(live_server["db"])
+    rows = [r[0] for r in conn.execute(
+        "SELECT url FROM events WHERE app = 'excel.exe' ORDER BY id")]
+    conn.close()
+    assert rows == ["https://m.corp/FIN", "https://m.corp/x", ""]
+
+
+def test_init_db_migrates_old_schema(tmp_path):
+    # a store created before the url column must gain it via _migrate
+    db = tmp_path / "old.db"
+    import sqlite3
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, ts TEXT NOT NULL,"
+                 " machine_id TEXT NOT NULL, app TEXT NOT NULL,"
+                 " window_title TEXT NOT NULL DEFAULT '',"
+                 " idle_sec REAL NOT NULL DEFAULT 0, ingested_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO events(ts, machine_id, app, ingested_at)"
+                 " VALUES ('2026-01-01T00:00:00+00:00', 'OLD', 'excel.exe', 'now')")
+    conn.commit()
+    conn.close()
+
+    srv.init_db(db)  # must not raise and must add the column
+    accepted, rejected = srv.insert_events(db, "PC-01", _mk_events(1))
+    assert accepted == 1 and rejected == 0
+    conn = sqlite3.connect(db)
+    total = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+    conn.close()
+    assert total == 2  # old row survives + new row
+
+
 # ---------------------------------------------------------------- miner
 
 def _seed_store(tmp_path, events):

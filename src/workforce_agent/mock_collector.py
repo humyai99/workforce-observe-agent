@@ -3,19 +3,27 @@
 Produces a realistic cycle of app/window events so the whole pipeline
 (consent -> filter -> buffer -> upload -> viewer) can be exercised
 end-to-end without the Windows UI Automation collector.
+
+Browser scenarios carry a URL with a query token on purpose — the mock
+sanitizes it (query/fragment stripped) before returning, proving the
+sanitize-before-disk rule without needing a real browser.
 """
 from __future__ import annotations
 
 import random
 
+from .url_capture import sanitize_url
+
 SCENARIOS = [
-    ("excel.exe", "Budget 2027.xlsx - Excel"),
-    ("outlook.exe", "Inbox (12) - Siphya Group - Outlook"),
-    ("chrome.exe", "Mango ERP - FIN - Google Chrome"),
-    ("msedge.exe", "siphyagroup.local - Microsoft Edge"),
-    ("WINWORD.EXE", "Proposal-KW-001.docx - Word"),
-    ("Teams.exe", "Microsoft Teams"),
-    ("Code.exe", "agent.py - Visual Studio Code"),
+    ("excel.exe", "Budget 2027.xlsx - Excel", None),
+    ("outlook.exe", "Inbox (12) - Siphya Group - Outlook", None),
+    ("chrome.exe", "Mango ERP - FIN - Google Chrome",
+     "https://mango.spy.co.th/FIN/dashboard?session=***"),
+    ("msedge.exe", "siphyagroup.local - Microsoft Edge",
+     "https://siphyagroup.local/it/helpdesk"),
+    ("WINWORD.EXE", "Proposal-KW-001.docx - Word", None),
+    ("Teams.exe", "Microsoft Teams", None),
+    ("Code.exe", "agent.py - Visual Studio Code", None),
 ]
 
 
@@ -31,11 +39,15 @@ class MockCollector:
         return self.next_event()
 
     def next_event(self) -> dict:
-        app, title = SCENARIOS[self._i % len(SCENARIOS)]
+        app, title, raw_url = SCENARIOS[self._i % len(SCENARIOS)]
         self._i += 1
         idle = self._rng.uniform(310, 600) if self._rng.random() < 0.12 else 0.0
-        return {
+        event = {
             "app": app,
             "window_title": title,
             "idle_sec": round(idle, 1),
         }
+        url = sanitize_url(raw_url) if raw_url else None
+        if url:
+            event["url"] = url
+        return event

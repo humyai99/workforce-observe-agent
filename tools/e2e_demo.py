@@ -128,7 +128,8 @@ def main() -> int:
         check("server received events", len(rows) >= 5, f"{len(rows)} rows")
         check("machine_id propagated", machines == {"E2E-DEMO-01"}, str(machines))
         check("no sensitive fields leaked",
-              all(set(r) <= {"machine_id", "ts", "app", "window_title", "idle_sec"} for r in rows))
+              all(set(r) <= {"machine_id", "ts", "app", "window_title",
+                             "idle_sec", "url"} for r in rows))
 
         # wrong token must be rejected — raw socket with runtime-built strings
         # (same redaction-avoidance reason as TOKEN above)

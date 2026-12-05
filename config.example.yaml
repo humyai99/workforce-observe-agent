@@ -19,3 +19,8 @@ machine_id: ""
 
 # ingest endpoint (ค่าว่าง = เก็บเฉพาะในเครื่อง, ไม่ส่งออก)
 ingest_url: ""
+
+# เก็บ URL จาก address bar ของ Chrome/Edge (เฟส 1.5, ค่าเริ่มต้น false)
+# URL จะถูก sanitize ก่อนลง disk เสมอ — เก็บเฉพาะ scheme + host + path
+# ตัด query/fragment เพราะมักมี session token และข้อมูลอ่อนไหวอื่นปนอยู่
+capture_browser_url: false

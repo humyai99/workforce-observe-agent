@@ -23,6 +23,8 @@ import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .url_capture import sanitize_url
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -31,6 +33,7 @@ CREATE TABLE IF NOT EXISTS events (
     app TEXT NOT NULL,
     window_title TEXT NOT NULL DEFAULT '',
     idle_sec REAL NOT NULL DEFAULT 0,
+    url TEXT NOT NULL DEFAULT '',
     ingested_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_machine_ts ON events(machine_id, ts);
@@ -53,8 +56,16 @@ def init_db(db_path) -> None:
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
     conn.close()
+
+
+def _migrate(conn) -> None:
+    """Add columns introduced after a store was first created."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(events)")}
+    if cols and "url" not in cols:
+        conn.execute("ALTER TABLE events ADD COLUMN url TEXT NOT NULL DEFAULT ''")
 
 
 def validate_event(ev):
@@ -71,11 +82,15 @@ def validate_event(ev):
     except (TypeError, ValueError):
         idle = 0.0
     title = str(ev.get("window_title", "") or "")[:MAX_TITLE_LEN]
+    # defense in depth: re-sanitize the URL server-side even though the
+    # endpoint agent already strips query/fragment before writing to disk
+    url = sanitize_url(ev.get("url")) or ""
     clean = {
         "ts": ts[:64],
         "app": app[:MAX_APP_LEN],
         "window_title": title,
         "idle_sec": max(0.0, min(idle, MAX_IDLE_SEC)),
+        "url": url,
     }
     return clean, None
 
@@ -100,9 +115,11 @@ def insert_events(db_path, machine_id, events):
                     continue
                 conn.execute(
                     "INSERT INTO events(ts, machine_id, app, window_title,"
-                    " idle_sec, ingested_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    " idle_sec, url, ingested_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (clean["ts"], machine_id, clean["app"],
-                     clean["window_title"], clean["idle_sec"], now),
+                     clean["window_title"], clean["idle_sec"],
+                     clean["url"], now),
                 )
                 accepted += 1
             if accepted:

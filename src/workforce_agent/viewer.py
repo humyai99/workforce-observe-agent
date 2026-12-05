@@ -10,6 +10,7 @@ from pathlib import Path
 def summarize(files: list[Path]) -> dict:
     app_counts: Counter = Counter()
     windows_by_app: dict[str, Counter] = {}
+    url_counts: Counter = Counter()
     first_ts = last_ts = None
     total = 0
     idle_long = 0
@@ -30,6 +31,9 @@ def summarize(files: list[Path]) -> dict:
                 windows_by_app.setdefault(app, Counter())[
                     str(ev.get("window_title", ""))[:60]
                 ] += 1
+                url = ev.get("url")
+                if url:
+                    url_counts[str(url)[:120]] += 1
                 ts = ev.get("ts")
                 if ts:
                     first_ts = ts if first_ts is None else min(first_ts, ts)
@@ -42,6 +46,7 @@ def summarize(files: list[Path]) -> dict:
         "total_events": total,
         "top_apps": app_counts.most_common(15),
         "windows_by_app": {a: c.most_common(3) for a, c in windows_by_app.items()},
+        "top_urls": url_counts.most_common(10),
         "first_ts": first_ts,
         "last_ts": last_ts,
         "idle_over_5min": idle_long,
@@ -64,6 +69,11 @@ def format_report(summary: dict) -> str:
     if summary["first_ts"] and summary["last_ts"]:
         lines.append("")
         lines.append(f"Period: {summary['first_ts']} -> {summary['last_ts']}")
+    if summary.get("top_urls"):
+        lines.append("")
+        lines.append("Top URLs (browser, sanitized):")
+        for url, count in summary["top_urls"]:
+            lines.append(f"  {count:6d}  {url}")
     if summary["total_events"]:
         pct = summary["idle_over_5min"] / summary["total_events"] * 100
         lines.append(f"Events idle > 5 min: {summary['idle_over_5min']} ({pct:.1f}%)")

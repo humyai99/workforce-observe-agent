@@ -16,6 +16,7 @@ class Config:
     deny_apps: list[str] = field(default_factory=list)
     machine_id: str = ""
     ingest_url: str = ""
+    capture_browser_url: bool = False  # phase 1.5 — Chrome/Edge address bar
 
 
 def load_config(path: str | Path) -> Config:
@@ -33,6 +34,7 @@ def load_config(path: str | Path) -> Config:
     cfg.deny_apps = [str(a) for a in (raw.get("deny_apps") or [])]
     cfg.machine_id = str(raw.get("machine_id") or platform.node())
     cfg.ingest_url = str(raw.get("ingest_url") or "")
+    cfg.capture_browser_url = bool(raw.get("capture_browser_url", False))
 
     if cfg.poll_interval_sec <= 0:
         raise ValueError("poll_interval_sec must be > 0")

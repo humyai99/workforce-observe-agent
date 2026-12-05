@@ -28,7 +28,8 @@ def cmd_run(args) -> int:
     from .buffer import EventBuffer
     from .config import load_config
     from .consent import ConsentManager
-    from .privacy import PrivacyFilter
+    from .privacy import PrivacyFilter, is_sensitive_text
+    from .url_capture import capture_url_for_app
 
     cfg = load_config(args.config)
     consent = ConsentManager(default_base_dir())
@@ -67,6 +68,12 @@ def cmd_run(args) -> int:
             if ev:
                 ev["ts"] = datetime.now(timezone.utc).isoformat()
                 ev["machine_id"] = cfg.machine_id
+                if cfg.capture_browser_url:
+                    # phase 1.5: sanitized browser URL, never raises;
+                    # drop it entirely if the path still looks sensitive
+                    url = capture_url_for_app(str(ev.get("app", "")))
+                    if url and not is_sensitive_text(url):
+                        ev["url"] = url
                 if flt.allow_event(ev):
                     buf.write(ev)
         except KeyboardInterrupt:

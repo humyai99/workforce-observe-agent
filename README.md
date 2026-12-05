@@ -22,7 +22,7 @@ app ไหนเปิดอยู่, หน้าต่างอะไร, ส
 | ชื่อ app ที่ foreground | keystroke / keyboard buffer |
 | ชื่อหน้าต่าง (window title) | password / OTP / fields ที่อ่อนไหว (drop อัตโนมัติ) |
 | สถานะ idle (ไม่มี input > N นาที) | clipboard |
-| URL browser (แผน phase ถัดไป) | เสียง, screen recording |
+| URL browser — เฉพาะ scheme+host+path (ตัด query/fragment เสมอ) | เสียง, screen recording |
 | click/scroll metadata (แผน phase ถัดไป) | เนื้อหาไฟล์ / เอกสารที่เปิด |
 
 ### การติดตั้ง (Windows, Python 3.10+)
@@ -58,8 +58,12 @@ workforce-agent consent --revoke
 
 - **Consent gate** — agent ปฏิเสธการทำงานถ้าไม่มี `consent.json`
 - **Deny list** — app ใน `deny_apps` (เช่น TeamViewer, AnyDesk) ไม่ถูกเก็บ
-- **Sensitive window filter** — หน้าต่างที่มีคำว่า password/otp/rหัสผ่าน/บัตรเครดิต
+- **Sensitive window filter** — หน้าต่างที่มีคำว่า password/otp/รหัสผ่าน/บัตรเครดิต
   จะถูก drop ก่อนเขียนลง disk เสมอ
+- **Browser URL sanitization (เฟส 1.5)** — เปิดด้วย `capture_browser_url: true`
+  ใน config; URL ถูกตัด query/fragment/userinfo ก่อนลง disk และถูก sanitize
+  ซ้ำอีกครั้งฝั่ง server (defense in depth) — path ที่มีคำว่า sensitive
+  จะถูกทิ้งทั้ง field
 - **Retention** — ไฟล์ event เก่ากว่า `retention_days` ถูกลบอัตโนมัติ (`prune`)
 - **Local-first** — ค่าเริ่มต้นไม่ส่งออกข้อมูลใดๆ ออกนอกเครื่อง
 
@@ -185,7 +189,10 @@ Details: [docs/architecture.md](docs/architecture.md)
       draft registry (JSON + Markdown) with approve/reject review CLI;
       optional LLM narrative via OpenAI-compatible endpoint (e.g. Qwen on
       DGX Spark) with graceful heuristic fallback
-- [ ] Phase 1.5 — Browser URL capture (Chrome/Edge via UIA or extension)
+- [x] Phase 1.5 — Browser URL capture (Chrome/Edge): address bar via UIA with
+      locale fallbacks; URLs sanitized before disk AND re-sanitized server-side
+      (query/fragment/userinfo always stripped); enable with
+      `capture_browser_url: true`. Live UIA validation pending Windows pilot
 - [ ] Phase 2 production store — PostgreSQL + MinIO for keyframe screenshots
 - [ ] Phase 3 — Automation runner: browser-use / Playwright in a sandboxed VM,
       credential vault, human approval gate for risky actions

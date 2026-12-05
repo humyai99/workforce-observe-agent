@@ -119,6 +119,17 @@ def main() -> int:
     check("machine registered", "E2E-P2-PC01" in stats.get("by_machine", {}),
           json.dumps(stats.get("by_machine", {}), ensure_ascii=False))
 
+    # 5b. phase 1.5: browser URLs stored sanitized (mock emits a token query)
+    import sqlite3
+    conn = sqlite3.connect(str(db))
+    urls = [r[0] for r in conn.execute(
+        "SELECT url FROM events WHERE url != '' ORDER BY id")]
+    conn.close()
+    check("browser urls captured", len(urls) >= 1, f"{len(urls)} url(s)")
+    bad = [u for u in urls
+           if "?" in u or "#" in u or "@" in u.split("://", 1)[-1]]
+    check("urls sanitized (no query/fragment/userinfo)", not bad, str(bad[:2]))
+
     # 6. wrong token rejected on stats
     try:
         http_json(base + "/stats", "definitely-wrong")

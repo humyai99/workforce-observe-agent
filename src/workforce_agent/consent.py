@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_SCOPE = (
-    "app name, window title, browser URL (future), click/scroll metadata, idle state"
+    "app name, window title, browser URL (sanitized: no query/fragment),"
+    " click/scroll metadata, idle state"
 )
 DEFAULT_EXCLUSIONS = (
     "keystrokes, password/secure fields, clipboard, audio, screen recording"
