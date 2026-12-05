@@ -24,3 +24,16 @@ ingest_url: ""
 # URL จะถูก sanitize ก่อนลง disk เสมอ — เก็บเฉพาะ scheme + host + path
 # ตัด query/fragment เพราะมักมี session token และข้อมูลอ่อนไหวอื่นปนอยู่
 capture_browser_url: false
+# ---- บันทึกขั้นตอนอัตโนมัติ (workforce-agent record) ----
+# ต้องได้ความยินยอมแยก: workforce-agent consent --grant --with-actions
+# เก็บเฉพาะ "กดปุ่ม/ลิงก์ไหน, กรอกช่องไหน (ไม่เก็บค่า), เลือกตัวเลือกอะไร"
+# ช่อง password และหน้าต่างที่ดูอ่อนไหวถูกทิ้งเสมอ; มีไอคอนแสดงสถานะตลอด
+# allow_apps: บันทึกเฉพาะ app ในรายการนี้ (ว่าง = ทุก app ที่ไม่อยู่ใน deny_apps)
+# แนะนำให้ใส่เสมอ — เก็บเท่าที่จำเป็นตาม PDPA
+allow_apps:
+  - chrome.exe
+  - msedge.exe
+  - excel.exe
+
+# ความถี่ตรวจคลิก/โฟกัส (มิลลิวินาที, 20-2000)
+record_poll_ms: 100

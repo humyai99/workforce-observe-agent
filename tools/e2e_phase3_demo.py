@@ -19,7 +19,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "src"
-PY = str(REPO / ".venv/bin/python")
+PY = sys.executable
 sys.path.insert(0, str(SRC))
 
 from workforce_agent import miner, runner, server as srv  # noqa: E402
@@ -45,9 +45,7 @@ def ts(i: int) -> str:
 
 
 def main() -> int:
-    work = Path(tempfile.mkdtemp(
-        prefix="wfa-phase3-",
-        dir="/home/administrator/.hermes/profiles/kun-it/cache/scratch"))
+    work = Path(tempfile.mkdtemp(prefix="wfa-phase3-"))
     db = work / "events.db"
     registry = work / "registry"
     vault_path = work / "vault.json"
@@ -61,10 +59,10 @@ def main() -> int:
         {"ts": ts(0), "machine_id": "PC-SAFE", "app": "excel.exe",
          "window_title": "Budget 2027.xlsx - Excel", "idle_sec": 0.0},
         {"ts": ts(1), "machine_id": "PC-SAFE", "app": "outlook.exe",
-         "window_title": "Inbox - Siphya Group", "idle_sec": 0.0},
+         "window_title": "Inbox - Example Co", "idle_sec": 0.0},
         {"ts": ts(2), "machine_id": "PC-SAFE", "app": "chrome.exe",
-         "window_title": "Mango ERP - FIN - Google Chrome", "idle_sec": 0.0,
-         "url": "https://mango.spy.co.th/FIN/dashboard"},
+         "window_title": "Demo ERP - FIN - Google Chrome", "idle_sec": 0.0,
+         "url": "https://erp.example.com/FIN/dashboard"},
     ]
     risky_events = [
         {"ts": ts(0), "machine_id": "PC-RISK", "app": "excel.exe",
@@ -72,8 +70,8 @@ def main() -> int:
         {"ts": ts(1), "machine_id": "PC-RISK", "app": "WINWORD.EXE",
          "window_title": "Submit Approval Form - Word", "idle_sec": 0.0},
         {"ts": ts(2), "machine_id": "PC-RISK", "app": "chrome.exe",
-         "window_title": "Mango ERP - FIN - Google Chrome", "idle_sec": 0.0,
-         "url": "https://mango.spy.co.th/FIN/submit"},
+         "window_title": "Demo ERP - FIN - Google Chrome", "idle_sec": 0.0,
+         "url": "https://erp.example.com/FIN/submit"},
     ]
     srv.insert_events(db, "PC-SAFE", safe_events)
     srv.insert_events(db, "PC-RISK", risky_events)
@@ -95,7 +93,7 @@ def main() -> int:
 
     # 4. approve safe workflow in the miner registry, plan it
     miner.set_status(registry, drafts["PC-SAFE"]["id"], "approved",
-                     note="e2e phase3", reviewer="kunt-it")
+                     note="e2e phase3", reviewer="reviewer-01")
     r = cli("runner", ["plan", drafts["PC-SAFE"]["id"],
                        "--registry", str(registry)], env)
     check("plan low-risk ok", r.returncode == 0 and "risk=low" in r.stdout,
@@ -113,7 +111,7 @@ def main() -> int:
 
     # 6. high-risk workflow: approve in miner, plan, gate blocks
     miner.set_status(registry, drafts["PC-RISK"]["id"], "approved",
-                     note="e2e phase3", reviewer="kunt-it")
+                     note="e2e phase3", reviewer="reviewer-01")
     r = cli("runner", ["plan", drafts["PC-RISK"]["id"],
                        "--registry", str(registry)], env)
     check("plan flags high risk", r.returncode == 0 and "risk=high" in r.stdout
@@ -127,13 +125,13 @@ def main() -> int:
 
     # 7. human approval -> run proceeds, audit trail recorded
     r = cli("runner", ["approve", risky_plan, "--registry", str(registry),
-                       "--by", "kunt-it", "--note", "checked the form manually"], env)
-    check("human approve recorded", r.returncode == 0 and "kunt-it" in r.stdout)
+                       "--by", "reviewer-01", "--note", "checked the form manually"], env)
+    check("human approve recorded", r.returncode == 0 and "reviewer-01" in r.stdout)
     r = cli("runner", ["run", risky_plan, "--registry", str(registry)], env)
     check("high-risk run after approval", r.returncode == 0)
     runs = runner.read_runs(registry)
     check("audit trail: approved_by on run",
-          len(runs) == 2 and runs[-1]["approved_by"] == "kunt-it",
+          len(runs) == 2 and runs[-1]["approved_by"] == "reviewer-01",
           f"approved_by={runs[-1].get('approved_by') if runs else '?'}")
 
     # 8. history + feedback

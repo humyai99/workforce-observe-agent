@@ -19,7 +19,7 @@ def test_summarize_counts_and_report(tmp_path):
         {"ts": "2026-01-15T01:00:05+00:00", "app": "excel.exe",
          "window_title": "Budget.xlsx", "idle_sec": 400},
         {"ts": "2026-01-15T02:00:00+00:00", "app": "chrome.exe",
-         "window_title": "Mango ERP", "idle_sec": 10},
+         "window_title": "Demo ERP", "idle_sec": 10},
     ])
     s = summarize([p])
     assert s["total_events"] == 3

@@ -11,7 +11,7 @@ keyboard:
 
 How to run on Windows (pick one):
 - directly in an RDP/console session:
-      python tools\\windows_ui_check.py --target-substring mango --polls 6
+      python tools\\windows_ui_check.py --target-substring erp --polls 6
 - headless VM: register a scheduled task with LogonType Interactive and
       Start-ScheduledTask (services/SSH sessions have NO desktop — UIA
       returns nothing there)
@@ -30,7 +30,7 @@ import time
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="Windows UI verification harness (interactive desktop session)")
-    ap.add_argument("--target-substring", default="mango",
+    ap.add_argument("--target-substring", default="erp",
                     help="window title substring to focus (case-insensitive)")
     ap.add_argument("--polls", type=int, default=6,
                     help="number of collect_event() polls (2s apart)")

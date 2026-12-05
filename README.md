@@ -169,6 +169,37 @@ python tools/e2e_phase3_demo.py
 
 ต้องผ่าน 20 checks แล้ว exit 0
 
+### บันทึกขั้นตอนอัตโนมัติ (auto action recording)
+
+เก็บว่าผู้ใช้ **กดปุ่ม/ลิงก์ไหน, กรอกช่องไหน, เลือกตัวเลือกอะไร** ใน app ที่อนุญาต
+แล้วแปลงเป็น spec ให้ `workforce-runner design` — เพื่อให้ AI agent ทำตามได้หลังคนตรวจ
+
+```bash
+# ต้องได้ความยินยอมแยกสำหรับการบันทึก action
+workforce-agent consent --grant --with-actions
+
+# บันทึก (Windows; --simulate เพื่อลองบนเครื่องไหนก็ได้) — มีไอคอน tray แสดงสถานะตลอด
+pip install -e ".[windows,tray]"
+workforce-agent record --config config.yaml
+
+# ผู้ใช้หยุดชั่วคราว / กลับมาบันทึก ได้ตลอด (หรือกดจากเมนู tray)
+workforce-agent pause --minutes 15
+workforce-agent resume
+
+# แปลง session ที่บันทึกเป็น spec -> คนตรวจ/แก้ -> design -> approve -> plan -> run
+workforce-agent export-spec --list
+workforce-agent export-spec --session 1 --out spec.json
+```
+
+กฎที่บังคับในโค้ด:
+
+- **ไม่เก็บค่าที่พิมพ์เลย** — `fill` บอกแค่ "ช่องไหนถูกแก้" (เทียบ hash ในหน่วยความจำ ไม่ลง disk)
+- ช่อง password (UIA `IsPassword`) และ element/หน้าต่างที่ชื่อดูอ่อนไหว ถูกทิ้งทั้ง action
+- `allow_apps` ใน config = บันทึกเฉพาะ app เหล่านี้; `deny_apps` ชนะเสมอ
+- ไม่มี action consent -> `record` ปฏิเสธ; ถอน consent ระหว่างบันทึก -> หยุดทันที
+- spec ที่ export มี `{{FIELD:...}}` แทนค่า — runner **ปฏิเสธ** จนกว่าคนจะใส่ข้อความหรือชื่อ credential ใน vault
+- action ใน desktop app (เช่น Excel) ถูกแสดงใน `skipped` — executor ปัจจุบันรองรับเฉพาะ browser
+
 ### การ build เป็น .exe (บน Windows)
 
 PyInstaller cross-compile จาก Linux ไม่ได้ — ให้รันสคริปต์ build บนเครื่อง Windows ที่มี Python 3.10+:

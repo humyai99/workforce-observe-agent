@@ -77,21 +77,21 @@ def make_plan(actions: list[dict]) -> dict:
 
 def test_check_url_allows_http_https_file():
     assert check_url("http://a.b/c") == "http://a.b/c"
-    assert check_url("https://mango.spy.co.th/FIN/dashboard") == "https://mango.spy.co.th/FIN/dashboard"
+    assert check_url("https://erp.example.com/FIN/dashboard") == "https://erp.example.com/FIN/dashboard"
     assert check_url("file:///C:/work/page.html") == "file:///C:/work/page.html"
     assert check_url("HTTP://A.B") == "HTTP://A.B"  # scheme case-insensitive
 
 
 def test_check_url_rejects_dangerous_schemes():
     for bad in ("javascript:alert(1)", "data:text/html,x", "ftp://a.b",
-                "", None, "mango.spy.co.th/FIN"):
+                "", None, "erp.example.com/FIN"):
         with pytest.raises(ValueError):
             check_url(bad)
 
 
 def test_check_url_rejects_embedded_credentials():
     with pytest.raises(ValueError, match="vault"):
-        check_url("https://user:***@mango.spy.co.th/FIN")
+        check_url("https://user:***@erp.example.com/FIN")
 
 
 # ---------------------------------------------------------------- execute
@@ -256,14 +256,14 @@ def test_click_type_fill_select_actions(tmp_path):
         {"order": 1, "kind": "type", "app": "chrome.exe",
          "selector": "#note", "text": "hello"},
         {"order": 2, "kind": "select", "app": "chrome.exe",
-         "selector": "#company", "value": "siphya"},
+         "selector": "#company", "value": "example-co"},
     ])
     run = ex.execute(plan, runs_path(tmp_path / "registry"))
     assert run["status"] == "completed"
     assert [r["result"] for r in run["actions"]] == ["ok"] * 4
     assert page.clicks == ["#login-btn"]
     assert page.fills == [("#user", "operator1"), ("#note", "hello")]
-    assert page.selects == [("#company", "siphya")]
+    assert page.selects == [("#company", "example-co")]
     assert "filled literal text" in run["actions"][1]["detail"]
 
 

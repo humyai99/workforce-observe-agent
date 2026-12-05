@@ -61,7 +61,7 @@ def test_plan_uses_manual_actions_verbatim(tmp_path):
     spec = _write_spec(tmp_path, LOW_RISK_SPEC)
     runner.main(["design", spec, "--registry", registry])
     wf_id = miner.list_workflows(registry)[0]["id"]
-    miner.set_status(registry, wf_id, "approved", reviewer="kunt-it")
+    miner.set_status(registry, wf_id, "approved", reviewer="reviewer-01")
     runner.main(["plan", wf_id, "--registry", registry])
     listing = runner.list_plans(registry)[0]
     assert listing["risk"] == "low"
@@ -121,7 +121,7 @@ def test_credential_design_is_high_risk_and_gated(tmp_path):
     rc = runner.main(["design", spec, "--registry", registry])
     assert rc == 0
     wf_id = miner.list_workflows(registry)[0]["id"]
-    miner.set_status(registry, wf_id, "approved", reviewer="kunt-it")
+    miner.set_status(registry, wf_id, "approved", reviewer="reviewer-01")
     runner.main(["plan", wf_id, "--registry", registry])
     plan_id = runner.list_plans(registry)[0]["plan_id"]
     plan = runner.load_plan(registry, plan_id)
@@ -132,7 +132,7 @@ def test_credential_design_is_high_risk_and_gated(tmp_path):
     assert rc == 2
     # human approves -> dry-run works (dry-run never resolves credentials)
     runner.main(["approve", plan_id, "--registry", registry,
-                 "--by", "kunt-it"])
+                 "--by", "reviewer-01"])
     rc = runner.main(["run", plan_id, "--registry", registry])
     assert rc == 0
 
@@ -151,7 +151,7 @@ def test_run_accepts_video_dir_flag(tmp_path):
     spec = _write_spec(tmp_path, LOW_RISK_SPEC)
     runner.main(["design", spec, "--registry", registry])
     wf_id = miner.list_workflows(registry)[0]["id"]
-    miner.set_status(registry, wf_id, "approved", reviewer="kunt-it")
+    miner.set_status(registry, wf_id, "approved", reviewer="reviewer-01")
     runner.main(["plan", wf_id, "--registry", registry])
     plan_id = runner.list_plans(registry)[0]["plan_id"]
     vdir = tmp_path / "videos"

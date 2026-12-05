@@ -157,7 +157,7 @@ def main() -> int:
         wf_id = json.loads(drafts[0].read_text())["id"]
         r = subprocess.run([py, "-m", "workforce_agent.miner", "approve", wf_id,
                             "--registry", str(registry),
-                            "--note", "e2e demo approval", "--reviewer", "kunt-it"],
+                            "--note", "e2e demo approval", "--reviewer", "reviewer-01"],
                            env=env, cwd=SRC, capture_output=True, text=True)
         check("approve workflow", r.returncode == 0 and "approved" in r.stdout,
               r.stdout.strip())

@@ -58,8 +58,8 @@ flowchart TB
   "ts": "2026-01-15T01:00:00+00:00",
   "machine_id": "PILOT-001",
   "app": "chrome.exe",
-  "window_title": "Mango ERP - FIN - Google Chrome",
-  "url": "https://mango.spy.co.th/FIN/dashboard",
+  "window_title": "Demo ERP - FIN - Google Chrome",
+  "url": "https://erp.example.com/FIN/dashboard",
   "idle_sec": 0.0
 }
 ```

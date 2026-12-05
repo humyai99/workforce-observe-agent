@@ -90,6 +90,11 @@ def validate_action(act: dict) -> None:
             raise ValueError(
                 f"{kind} action requires exactly one of 'text' or "
                 "'credential' (credential = vault NAME, never a secret value)")
+        if "{{FIELD:" in str(act.get("text") or ""):
+            raise ValueError(
+                f"{kind} action still has a recorded placeholder "
+                f"{act.get('text')!r}: replace it with the literal text or a "
+                "vault 'credential' name before design")
         if has_cred:
             cred = str(act["credential"]).strip()
             if not cred or cred.lower().startswith("credential:"):

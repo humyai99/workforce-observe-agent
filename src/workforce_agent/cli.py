@@ -84,6 +84,135 @@ def cmd_run(args) -> int:
         time.sleep(cfg.poll_interval_sec)
 
 
+def default_action_dir() -> Path:
+    return default_base_dir() / "actions"
+
+
+def cmd_record(args) -> int:
+    """Auto-record UI actions (click / fill / select) in allowed apps."""
+    from .action_source import MockActionSource, run_source_loop
+    from .config import load_config
+    from .consent import ConsentManager
+    from .indicator import make_indicator
+    from .recorder import ActionLog, AppScope, PauseControl, sanitize_action
+
+    cfg = load_config(args.config)
+    consent = ConsentManager(default_base_dir())
+    if not consent.has_action_consent():
+        print("No action-recording consent. Ask the user to run: "
+              "workforce-agent consent --grant --with-actions")
+        return 1
+
+    if args.simulate:
+        source = MockActionSource()
+    else:
+        from .action_source import WindowsActionSource
+        from .url_capture import capture_url_for_app
+
+        try:
+            source = WindowsActionSource(
+                capture_url=capture_url_for_app if cfg.capture_browser_url else None)
+        except RuntimeError as exc:
+            print(f"[error] {exc}")
+            return 1
+
+    scope = AppScope(cfg.allow_apps, cfg.deny_apps)
+    log = ActionLog(default_action_dir(), cfg.retention_days)
+    for p in log.prune():
+        print(f"[prune] removed expired file {p.name}")
+    pause = PauseControl(default_base_dir())
+    indicator = make_indicator(pause, prefer_tray=not args.simulate)
+    indicator.start()
+    scope_txt = ", ".join(cfg.allow_apps) if cfg.allow_apps else "all apps not denied"
+    print(f"[record] scope: {scope_txt} -> {default_action_dir()}")
+
+    counts = {"stored": 0, "dropped": 0, "paused": 0}
+
+    def on_raw(raw: dict) -> None:
+        if not consent.has_action_consent():
+            raise SystemExit("consent revoked — stopping")
+        if pause.is_paused():
+            counts["paused"] += 1
+            indicator.update(True)
+            return
+        indicator.update(False)
+        rec = sanitize_action(raw, scope)
+        if rec is None:
+            counts["dropped"] += 1
+            return
+        rec["ts"] = datetime.now(timezone.utc).isoformat()
+        rec["machine_id"] = cfg.machine_id
+        log.write(rec)
+        counts["stored"] += 1
+
+    interval = args.sim_interval if args.simulate else cfg.record_poll_ms / 1000.0
+    deadline = time.monotonic() + args.duration_sec if args.duration_sec else None
+    try:
+        run_source_loop(source, on_raw, interval, deadline,
+                        stop=lambda: indicator.stopped)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    except SystemExit as exc:
+        print(f"[record] {exc}")
+    finally:
+        indicator.stop()
+    print(f"[record] stored={counts['stored']} dropped={counts['dropped']} "
+          f"paused={counts['paused']}")
+    return 0
+
+
+def cmd_pause(args) -> int:
+    from .recorder import PauseControl
+
+    rec = PauseControl(default_base_dir()).pause(args.minutes or None)
+    print(f"Recording paused until {rec['until'] or 'resume'}.")
+    return 0
+
+
+def cmd_resume(args) -> int:
+    from .recorder import PauseControl
+
+    PauseControl(default_base_dir()).resume()
+    print("Recording resumed.")
+    return 0
+
+
+def cmd_export_spec(args) -> int:
+    """Turn recorded actions into a `workforce-runner design` spec."""
+    import json
+
+    from .config import load_config
+    from .recorder import ActionLog, actions_to_spec, split_sessions
+
+    cfg = load_config(args.config)
+    log = ActionLog(default_action_dir())
+    files = [Path(f) for f in args.files] if args.files else None
+    sessions = split_sessions(log.read(files), gap_sec=args.gap_min * 60)
+    if not sessions:
+        print("No recorded actions.")
+        return 1
+    if args.list:
+        for i, s in enumerate(sessions, 1):
+            apps = sorted({a.get("app") for a in s})
+            print(f"  {i:>3}. {s[0]['ts'][:19]} -> {s[-1]['ts'][:19]}  "
+                  f"actions={len(s):<4} apps={','.join(apps)}")
+        return 0
+    idx = args.session if args.session else len(sessions)
+    if not 1 <= idx <= len(sessions):
+        print(f"session must be 1..{len(sessions)}")
+        return 2
+    spec = actions_to_spec(sessions[idx - 1], cfg.machine_id, note=args.note)
+    out = Path(args.out)
+    out.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[export] session {idx}: {len(spec['actions'])} step(s), "
+          f"{len(spec['skipped'])} skipped -> {out}")
+    if spec["needs_review"]:
+        print("  REVIEW REQUIRED: replace every {{FIELD:...}} with literal text "
+              "or a vault 'credential' name, then run:")
+    print(f"    workforce-runner design {out} --registry registry/")
+    return 0
+
+
 def cmd_consent(args) -> int:
     from .consent import ConsentManager
 
@@ -93,9 +222,11 @@ def cmd_consent(args) -> int:
         print("Consent revoked. The agent will refuse to run.")
         return 0
     if args.grant:
-        record = cm.grant()
+        record = cm.grant(actions=args.with_actions)
         print(f"Consent granted at {record['accepted_at']}")
         print(f"  scope:      {record['scope']}")
+        if record.get("actions"):
+            print(f"  actions:    {record['actions_scope']}")
         print(f"  exclusions: {record['exclusions']}")
         return 0
     status = cm.status()
@@ -162,7 +293,38 @@ def main(argv: list[str] | None = None) -> int:
     g = p_consent.add_mutually_exclusive_group()
     g.add_argument("--grant", action="store_true")
     g.add_argument("--revoke", action="store_true")
+    p_consent.add_argument("--with-actions", action="store_true",
+                           help="also consent to UI action recording (record)")
     p_consent.set_defaults(func=cmd_consent)
+
+    p_rec = sub.add_parser("record", help="auto-record UI actions in allowed apps")
+    p_rec.add_argument("--config", default="config.yaml")
+    p_rec.add_argument("--simulate", action="store_true",
+                       help="replay a scripted demo flow (any OS)")
+    p_rec.add_argument("--sim-interval", type=float, default=0.2,
+                       help=argparse.SUPPRESS)
+    p_rec.add_argument("--duration-sec", type=float, default=0)
+    p_rec.set_defaults(func=cmd_record)
+
+    p_pause = sub.add_parser("pause", help="pause action recording")
+    p_pause.add_argument("--minutes", type=float, default=0,
+                         help="auto-resume after N minutes (0 = until resume)")
+    p_pause.set_defaults(func=cmd_pause)
+
+    p_resume = sub.add_parser("resume", help="resume action recording")
+    p_resume.set_defaults(func=cmd_resume)
+
+    p_exp = sub.add_parser("export-spec",
+                           help="convert a recorded session to a runner design spec")
+    p_exp.add_argument("files", nargs="*", help="action files (default: local dir)")
+    p_exp.add_argument("--config", default="config.yaml")
+    p_exp.add_argument("--list", action="store_true", help="list sessions")
+    p_exp.add_argument("--session", type=int, default=0,
+                       help="session number from --list (default: latest)")
+    p_exp.add_argument("--gap-min", type=float, default=15)
+    p_exp.add_argument("--note", default="")
+    p_exp.add_argument("--out", default="recorded_spec.json")
+    p_exp.set_defaults(func=cmd_export_spec)
 
     p_prune = sub.add_parser("prune", help="delete expired event files")
     p_prune.add_argument("--retention-days", type=int, default=30)

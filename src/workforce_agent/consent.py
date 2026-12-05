@@ -13,6 +13,11 @@ DEFAULT_SCOPE = (
     "app name, window title, browser URL (sanitized: no query/fragment),"
     " click/scroll metadata, idle state"
 )
+ACTIONS_SCOPE = (
+    "UI actions in allowed apps: which button/link was clicked, which field"
+    " was filled (field name only, never its value), selected list option;"
+    " visible tray indicator; pause at any time"
+)
 DEFAULT_EXCLUSIONS = (
     "keystrokes, password/secure fields, clipboard, audio, screen recording"
 )
@@ -27,15 +32,24 @@ class ConsentManager:
         status = self.status()
         return bool(status and status.get("accepted"))
 
+    def has_action_consent(self) -> bool:
+        """Action recording needs its own explicit opt-in on top of consent."""
+        status = self.status()
+        return bool(status and status.get("accepted") and status.get("actions"))
+
     def grant(self, scope: str = DEFAULT_SCOPE,
-              exclusions: str = DEFAULT_EXCLUSIONS) -> dict:
+              exclusions: str = DEFAULT_EXCLUSIONS,
+              actions: bool = False) -> dict:
         self.base_dir.mkdir(parents=True, exist_ok=True)
         record = {
             "accepted": True,
             "accepted_at": datetime.now(timezone.utc).isoformat(),
             "scope": scope,
             "exclusions": exclusions,
+            "actions": bool(actions),
         }
+        if actions:
+            record["actions_scope"] = ACTIONS_SCOPE
         self.consent_file.write_text(
             json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
         )

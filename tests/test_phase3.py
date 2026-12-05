@@ -44,13 +44,13 @@ def _seed(tmp_path, spec: list[tuple[str, str, str | None]]):
 
 SAFE_SPEC = [
     ("excel.exe", "Budget 2027.xlsx - Excel", None),
-    ("outlook.exe", "Inbox - Siphya Group", None),
-    ("chrome.exe", "Mango ERP - FIN - Google Chrome", "https://mango.spy.co.th/FIN"),
+    ("outlook.exe", "Inbox - Example Co", None),
+    ("chrome.exe", "Demo ERP - FIN - Google Chrome", "https://erp.example.com/FIN"),
 ]
 RISKY_SPEC = [
     ("excel.exe", "Budget 2027.xlsx - Excel", None),
     ("WINWORD.EXE", "Submit Approval Form - Word", None),
-    ("chrome.exe", "Mango ERP - FIN - Google Chrome", "https://mango.spy.co.th/FIN"),
+    ("chrome.exe", "Demo ERP - FIN - Google Chrome", "https://erp.example.com/FIN"),
 ]
 
 
@@ -86,7 +86,7 @@ def test_build_plan_actions_with_urls(tmp_path):
     kinds = [a["kind"] for a in plan["actions"]]
     assert "navigate" in kinds  # url step became a navigate action
     nav = next(a for a in plan["actions"] if a["kind"] == "navigate")
-    assert nav["url"] == "https://mango.spy.co.th/FIN"
+    assert nav["url"] == "https://erp.example.com/FIN"
     assert plan["risk"] == "low"
     assert plan["plan_id"].startswith(f"plan-{wf_id}-")
 
@@ -144,12 +144,12 @@ def test_approve_then_run_records_audit(tmp_path):
     plan_id = runner.list_plans(registry)[0]["plan_id"]
 
     runner.main(["approve", plan_id, "--registry", str(registry),
-                 "--by", "kunt-it", "--note", "verified manually"])
+                 "--by", "reviewer-01", "--note", "verified manually"])
     assert runner.main(["run", plan_id, "--registry", str(registry)]) == 0
     run = runner.read_runs(registry)[-1]
-    assert run["approved_by"] == "kunt-it"
+    assert run["approved_by"] == "reviewer-01"
     plan = runner.load_plan(registry, plan_id)
-    assert plan["approval"]["by"] == "kunt-it"
+    assert plan["approval"]["by"] == "reviewer-01"
     assert plan["approval"]["note"] == "verified manually"
 
 
@@ -267,6 +267,6 @@ def test_mined_steps_carry_urls(tmp_path):
     _, registry, wf_id = _seed(tmp_path, SAFE_SPEC)
     wf = miner.show_workflow(registry, wf_id)
     chrome_step = next(s for s in wf["steps"] if s["app"] == "chrome.exe")
-    assert chrome_step["urls"] == ["https://mango.spy.co.th/FIN"]
+    assert chrome_step["urls"] == ["https://erp.example.com/FIN"]
     excel_step = next(s for s in wf["steps"] if s["app"] == "excel.exe")
     assert excel_step["urls"] == []

@@ -1,0 +1,212 @@
+"""Raw UI action sources: Windows UI Automation and a simulator.
+
+A source yields raw action dicts:
+    {"kind": "click"|"fill"|"select", "app", "window_title", "url"?,
+     "element": {"name", "control_type", "automation_id", "is_password"},
+     "option"?}
+Raw dicts go through recorder.sanitize_action() before anything is stored.
+Sources must NEVER put field values into a raw action.
+"""
+from __future__ import annotations
+
+import hashlib
+import time
+
+
+# ---------------------------------------------------------------- simulator
+
+SIM_FLOW = [
+    # (kind, app, title, url, name, control_type, automation_id, is_password, option)
+    ("click", "chrome.exe", "Demo ERP - Login", "https://erp.example.com/login",
+     "Username", "EditControl", "user", False, None),
+    ("fill", "chrome.exe", "Demo ERP - Login", "https://erp.example.com/login",
+     "Username", "EditControl", "user", False, None),
+    # password field: must be dropped by sanitize_action
+    ("fill", "chrome.exe", "Demo ERP - Login", "https://erp.example.com/login",
+     "Password", "EditControl", "pass", True, None),
+    ("click", "chrome.exe", "Demo ERP - Login", "https://erp.example.com/login",
+     "Sign in", "ButtonControl", "", False, None),
+    ("click", "chrome.exe", "Demo ERP - Reports",
+     "https://erp.example.com/reports?session=abc#top",
+     "Monthly sales", "HyperlinkControl", "", False, None),
+    ("select", "chrome.exe", "Demo ERP - Reports", "https://erp.example.com/reports",
+     "Branch", "ComboBoxControl", "", False, "Head office"),
+    ("click", "chrome.exe", "Demo ERP - Reports", "https://erp.example.com/reports",
+     "Export Excel", "ButtonControl", "", False, None),
+    ("click", "excel.exe", "Sales.xlsx - Excel", None,
+     "Paste", "ButtonControl", "", False, None),
+    # out of scope when allow_apps is set
+    ("click", "spotify.exe", "Spotify", None,
+     "Play", "ButtonControl", "", False, None),
+]
+
+
+class MockActionSource:
+    """Replays SIM_FLOW in a loop, one action per poll."""
+
+    def __init__(self):
+        self._i = 0
+
+    def poll(self) -> list[dict]:
+        kind, app, title, url, name, ctype, aid, is_pw, option = SIM_FLOW[
+            self._i % len(SIM_FLOW)]
+        self._i += 1
+        raw = {"kind": kind, "app": app, "window_title": title,
+               "element": {"name": name, "control_type": ctype,
+                           "automation_id": aid, "is_password": is_pw}}
+        if url:
+            raw["url"] = url
+        if option:
+            raw["option"] = option
+        return [raw]
+
+
+# ---------------------------------------------------------------- windows
+
+VK_LBUTTON = 0x01
+
+
+class WindowsActionSource:
+    """Polls the mouse button and focused element via UI Automation.
+
+    - click: left button press edge -> element under the cursor
+    - fill:  when focus leaves an edit control whose value changed while
+             focused. The value is compared as an in-memory hash only and
+             never returned, logged or written.
+    - select: when a combobox's selected item changes, the visible option
+             label is reported (UI text, not typed data).
+    """
+
+    def __init__(self, capture_url=None):
+        try:
+            import uiautomation as auto  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError(
+                "action recording requires Windows: "
+                "pip install uiautomation psutil pywin32") from exc
+        import ctypes
+
+        self._auto = auto
+        self._user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        self._was_down = False
+        self._focus = None          # (element dict, value hash, app, title)
+        self._capture_url = capture_url
+
+    # -- helpers
+    def _app_of(self, control) -> tuple[str, str]:
+        try:
+            top = control.GetTopLevelControl()
+        except Exception:
+            top = control
+        title = getattr(top, "Name", "") or ""
+        try:
+            import psutil
+            import win32process
+
+            _, pid = win32process.GetWindowThreadProcessId(top.NativeWindowHandle)
+            return psutil.Process(pid).name(), title
+        except Exception:
+            return getattr(top, "ClassName", "") or "unknown", title
+
+    @staticmethod
+    def _element(control) -> dict:
+        try:
+            is_pw = bool(control.IsPassword)
+        except Exception:
+            is_pw = False
+        return {
+            "name": getattr(control, "Name", "") or "",
+            "control_type": getattr(control, "ControlTypeName", "") or "",
+            "automation_id": getattr(control, "AutomationId", "") or "",
+            "is_password": is_pw,
+        }
+
+    @staticmethod
+    def _value_hash(control) -> str | None:
+        try:
+            if control.IsPassword:
+                return None
+            pattern = control.GetValuePattern()
+            value = pattern.Value or ""
+        except Exception:
+            return None
+        digest = hashlib.sha256(value.encode("utf-8", "ignore")).hexdigest()
+        del value
+        return digest
+
+    def _raw(self, kind, element, app, title) -> dict:
+        raw = {"kind": kind, "app": app, "window_title": title, "element": element}
+        if self._capture_url:
+            try:
+                url = self._capture_url(app)
+                if url:
+                    raw["url"] = url
+            except Exception:
+                pass
+        return raw
+
+    # -- main
+    def poll(self) -> list[dict]:
+        out: list[dict] = []
+        auto = self._auto
+
+        down = bool(self._user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+        if down and not self._was_down:
+            try:
+                ctl = auto.ControlFromCursor()
+                if ctl is not None:
+                    app, title = self._app_of(ctl)
+                    out.append(self._raw("click", self._element(ctl), app, title))
+            except Exception:
+                pass
+        self._was_down = down
+
+        try:
+            focused = auto.GetFocusedControl()
+        except Exception:
+            focused = None
+        key = None
+        if focused is not None:
+            try:
+                key = tuple(focused.GetRuntimeId())
+            except Exception:
+                key = None
+
+        if self._focus and self._focus[0] != key:
+            _, prev_ctl, before, app, title = self._focus
+            after = self._value_hash(prev_ctl)
+            el = self._element(prev_ctl)
+            if before is not None and after is not None and after != before:
+                kind = "select" if el["control_type"] == "ComboBoxControl" else "fill"
+                raw = self._raw(kind, el, app, title)
+                if kind == "select":
+                    # use the selected LIST ITEM's label, never the edit
+                    # value (an editable combobox can hold typed text)
+                    try:
+                        sel = prev_ctl.GetSelectionPattern().GetSelection()
+                        if sel:
+                            raw["option"] = sel[0].Name
+                    except Exception:
+                        pass
+                out.append(raw)
+            self._focus = None
+
+        if focused is not None and self._focus is None and key is not None:
+            ctype = getattr(focused, "ControlTypeName", "")
+            if ctype in ("EditControl", "ComboBoxControl", "DocumentControl"):
+                app, title = self._app_of(focused)
+                self._focus = (key, focused, self._value_hash(focused), app, title)
+        return out
+
+
+def run_source_loop(source, on_raw, interval_sec: float, deadline=None,
+                    stop=None) -> None:
+    """Poll `source` until deadline (monotonic) or stop() is truthy."""
+    while True:
+        if deadline is not None and time.monotonic() >= deadline:
+            return
+        if stop is not None and stop():
+            return
+        for raw in source.poll():
+            on_raw(raw)
+        time.sleep(interval_sec)

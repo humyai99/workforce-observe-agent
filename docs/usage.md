@@ -1,6 +1,6 @@
 # คู่มือวิธีใช้ (Usage Guide)
 
-ระบบ observe → learn → automate สำหรับพนักงาน (Siphya Group)
+ระบบ observe → learn → automate สำหรับพนักงาน (Example Co)
 เวอร์ชันเอกสาร: 2026-12-05 | สถานะ: ครบทุกเฟส (MVP + browser executor + video recording + manual design)
 
 ---
@@ -174,11 +174,11 @@ workforce-runner vault prune
   "machine_id": "PC-ACCOUNT-01",
   "note": "กรอกใบ APV จาก template",
   "actions": [
-    {"kind": "navigate", "url": "https://mango.spy.co.th/AP"},
+    {"kind": "navigate", "url": "https://erp.example.com/AP"},
     {"kind": "click", "selector": "#btn-new"},
     {"kind": "fill", "selector": "#amount", "text": "45000"},
     {"kind": "fill", "selector": "#password", "credential": ""erp_user""},
-    {"kind": "select", "selector": "#company", "value": "siphya"},
+    {"kind": "select", "selector": "#company", "value": "example-co"},
     {"kind": "wait", "seconds": 2},
     {"kind": "extract", "target": "#result"}
   ]
@@ -281,12 +281,12 @@ workforce-agent upload
 workforce-server serve --port 8090 --db events.db
 workforce-miner mine --db events.db --registry drafts\
 workforce-miner list --registry drafts\
-workforce-miner approve <wf-id> --registry drafts\ --reviewer kunt-it
+workforce-miner approve <wf-id> --registry drafts\ --reviewer reviewer-01
 
 :: --- เครื่องที่จะ automate ---
 workforce-runner plan <wf-id> --registry drafts\
 workforce-runner run <plan-id> --executor dry-run     :: ทดสอบก่อนเสมอ
-workforce-runner approve <plan-id> --by kunt-it       :: ถ้า risk สูง
+workforce-runner approve <plan-id> --by reviewer-01       :: ถ้า risk สูง
 workforce-runner run <plan-id> --executor playwright
 workforce-runner feedback --registry drafts\
 ```

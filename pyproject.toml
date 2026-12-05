@@ -21,6 +21,7 @@ windows = [
 ]
 dev = ["pytest>=8.0"]
 browser = ["playwright>=1.40"]
+tray = ["pystray>=0.19", "Pillow>=10.0"]
 
 [project.scripts]
 workforce-agent = "workforce_agent.cli:main"

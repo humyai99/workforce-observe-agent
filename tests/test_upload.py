@@ -19,7 +19,7 @@ def _event_file(tmp_path):
     p = tmp_path / "events_2026-01-15.jsonl"
     p.write_text(
         json.dumps({"app": "excel.exe", "window_title": "B.xlsx"}) + "\n"
-        + json.dumps({"app": "chrome.exe", "window_title": "Mango"}) + "\n",
+        + json.dumps({"app": "chrome.exe", "window_title": "Demo ERP"}) + "\n",
         encoding="utf-8",
     )
     return p

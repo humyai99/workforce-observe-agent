@@ -10,7 +10,7 @@ def test_sensitive_password_thai_and_english():
 
 
 def test_normal_titles_not_sensitive():
-    assert not is_sensitive_text(" Invoice #1234 — Mango ERP ")
+    assert not is_sensitive_text(" Invoice #1234 — Demo ERP ")
     assert not is_sensitive_text("Report.docx — Word")
 
 

@@ -18,13 +18,13 @@ from workforce_agent import url_capture as uc
 # ---------------------------------------------------------------- sanitize
 
 @pytest.mark.parametrize("raw,expected", [
-    ("https://mango.spy.co.th/FIN/dashboard", "https://mango.spy.co.th/FIN/dashboard"),
+    ("https://erp.example.com/FIN/dashboard", "https://erp.example.com/FIN/dashboard"),
     # query + fragment always stripped (session tokens live there)
     ("https://app.corp/report?sessionid=***#section", "https://app.corp/report"),
     # userinfo stripped
     ("https://user:***@intranet.corp/page", "https://intranet.corp/page"),
     # scheme-less host gets https://
-    ("mango.spy.co.th/FIN", "https://mango.spy.co.th/FIN"),
+    ("erp.example.com/FIN", "https://erp.example.com/FIN"),
     # case normalization
     ("https://APP.Corp/Path", "https://app.corp/Path"),
     # localhost allowed
@@ -121,9 +121,9 @@ def test_viewer_counts_urls(tmp_path):
     from workforce_agent import viewer
     f = tmp_path / "events_2026-12-05.jsonl"
     f.write_text("\n".join(json.dumps(e) for e in [
-        {"app": "chrome.exe", "window_title": "Mango", "url": "https://m.corp/FIN",
+        {"app": "chrome.exe", "window_title": "Demo ERP", "url": "https://m.corp/FIN",
          "ts": "2026-12-05T08:00:00+00:00", "idle_sec": 0},
-        {"app": "chrome.exe", "window_title": "Mango", "url": "https://m.corp/FIN",
+        {"app": "chrome.exe", "window_title": "Demo ERP", "url": "https://m.corp/FIN",
          "ts": "2026-12-05T08:00:30+00:00", "idle_sec": 0},
         {"app": "excel.exe", "window_title": "Budget", "ts": "2026-12-05T08:01:00+00:00",
          "idle_sec": 0},

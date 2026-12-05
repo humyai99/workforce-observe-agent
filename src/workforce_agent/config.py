@@ -17,6 +17,9 @@ class Config:
     machine_id: str = ""
     ingest_url: str = ""
     capture_browser_url: bool = False  # phase 1.5 — Chrome/Edge address bar
+    # auto action recording: only these apps (empty = every app not denied)
+    allow_apps: list[str] = field(default_factory=list)
+    record_poll_ms: int = 100
 
 
 def load_config(path: str | Path) -> Config:
@@ -35,11 +38,15 @@ def load_config(path: str | Path) -> Config:
     cfg.machine_id = str(raw.get("machine_id") or platform.node())
     cfg.ingest_url = str(raw.get("ingest_url") or "")
     cfg.capture_browser_url = bool(raw.get("capture_browser_url", False))
+    cfg.allow_apps = [str(a) for a in (raw.get("allow_apps") or [])]
+    cfg.record_poll_ms = int(raw.get("record_poll_ms", cfg.record_poll_ms))
 
     if cfg.poll_interval_sec <= 0:
         raise ValueError("poll_interval_sec must be > 0")
     if cfg.heartbeat_sec <= 0:
         raise ValueError("heartbeat_sec must be > 0")
+    if not 20 <= cfg.record_poll_ms <= 2000:
+        raise ValueError("record_poll_ms must be within [20, 2000]")
     if cfg.retention_days <= 0:
         raise ValueError("retention_days must be > 0")
     return cfg
