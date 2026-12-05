@@ -1,0 +1,30 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><title>Demo ERP - ใบขอซื้อ (ร่าง)</title>
+<style>body{font-family:Tahoma,sans-serif;margin:30px;background:#f4f6f9}
+.card{background:#fff;padding:20px 26px;border-radius:8px;width:460px;box-shadow:0 1px 4px #0002}
+label{display:block;margin-top:10px;font-size:14px}input,select{width:100%;padding:6px;font-size:15px}
+button{margin-top:16px;padding:8px 20px;background:#1f6feb;color:#fff;border:0;border-radius:4px;font-size:15px}
+#ok{color:#0a7d27;font-weight:bold;margin-top:12px}#error{color:#b00;font-weight:bold;margin-top:12px}
+h2{margin:0 0 6px}small{color:#666}</style></head><body>
+<div class="card"><h2>ใบขอซื้อ (บันทึกเป็นร่าง)</h2><small>หน้าจำลองสำหรับทดสอบ bot — ไม่ใช่ระบบจริง</small>
+<form id="f" onsubmit="return savePo(event)">
+<label for="ref">เลขอ้างอิง</label><input id="ref" name="ref">
+<label for="vendor">ผู้ขาย</label><select id="vendor"><option value="">-- เลือก --</option>
+<option>บริษัท ตัวอย่าง จำกัด</option><option>ร้าน สมมติ การค้า</option><option>Demo Supply Co.</option></select>
+<label for="item">รายการ</label><input id="item">
+<label for="qty">จำนวน</label><input id="qty" inputmode="numeric">
+<label for="price">ราคาต่อหน่วย</label><input id="price">
+<label for="need">วันที่ต้องการ</label><input id="need" type="date">
+<button id="save" type="submit">บันทึกร่าง</button></form>
+<div id="ok" hidden>บันทึกแล้ว เลขที่ <span id="doc-no"></span></div><div id="error" hidden></div></div>
+<script>
+function savePo(e){e.preventDefault();
+ const db=JSON.parse(localStorage.getItem('po')||'{}');const ref=document.getElementById('ref').value;
+ const price=parseFloat(document.getElementById('price').value)*parseInt(document.getElementById('qty').value);
+ const err=document.getElementById('error');
+ setTimeout(()=>{
+  if(db[ref]){err.textContent='เลขอ้างอิงนี้มีในระบบแล้ว';err.hidden=false;return}
+  if(price>100000){err.textContent='ยอดเกิน 100,000 บาท ต้องให้ผู้จัดการเป็นคนบันทึก';err.hidden=false;return}
+  const n=Object.keys(db).length+1;const no='PR-DRAFT-'+String(n).padStart(4,'0');db[ref]=no;
+  localStorage.setItem('po',JSON.stringify(db));document.getElementById('doc-no').textContent=no;
+  document.getElementById('ok').hidden=false;},600);return false}
+</script></body></html>

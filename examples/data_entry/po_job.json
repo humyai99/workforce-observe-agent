@@ -1,0 +1,27 @@
+{
+  "name": "บันทึกใบขอซื้อ (ร่าง) จาก CSV",
+  "url": "file://__PAGE__",
+  "key": "ref",
+  "max_rows": 50,
+  "columns": {
+    "ref": {"required": true, "unique": true},
+    "vendor": {"required": true},
+    "item": {"required": true},
+    "qty": {"required": true, "type": "int", "min": 1},
+    "price": {"required": true, "type": "number", "min": 0},
+    "need_date": {"required": true, "type": "date"}
+  },
+  "steps": [
+    {"kind": "fill", "selector": "#ref", "fallbacks": ["[aria-label=\"เลขอ้างอิง\"]"], "value": "{{ref}}"},
+    {"kind": "select", "selector": "#vendor", "value": "{{vendor}}"},
+    {"kind": "fill", "selector": "#item", "value": "{{item}}"},
+    {"kind": "fill", "selector": "#qty", "value": "{{qty}}"},
+    {"kind": "fill", "selector": "#price", "value": "{{price}}"},
+    {"kind": "fill", "selector": "#need", "value": "{{need_date}}"},
+    {"kind": "click", "selector": "#save"}
+  ],
+  "verify": [{"selector": "#ref", "column": "ref"}, {"selector": "#qty", "column": "qty"},
+             {"selector": "#price", "column": "price"}],
+  "capture": {"selector": "#doc-no", "as": "doc_no"},
+  "error_selector": "#error"
+}

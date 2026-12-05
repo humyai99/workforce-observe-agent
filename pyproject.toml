@@ -30,6 +30,7 @@ workforce-server = "workforce_agent.server:main"
 workforce-miner = "workforce_agent.miner:main"
 workforce-runner = "workforce_agent.runner:main"
 workforce-review = "workforce_agent.review_web:main"
+workforce-entry = "workforce_agent.data_entry:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
