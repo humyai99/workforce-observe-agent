@@ -122,6 +122,49 @@ python tools/e2e_phase2_demo.py
 
 ต้องผ่าน 15 checks แล้ว exit 0
 
+### ฝั่ง Runner (เฟส 3)
+
+Runner แปลง workflow ที่ approved แล้วเป็น execution plan — มี approval gate บังคับใช้ก่อนรันเสมอ:
+
+```bash
+# 1. สร้างแผนจาก workflow ที่ approve แล้วใน registry
+workforce-runner plan <wf-id> --registry registry/
+
+# 2. แผน low-risk รันได้ทันที (dry-run: จำลองทุก action ไม่แตะระบบจริง)
+workforce-runner run <plan-id> --registry registry/
+
+# 3. แผน high-risk (action มีคำเสี่ยง เช่น submit / pay / ส่ง / จ่าย / ลบ)
+#    ถูกบล็อกจนกว่าคนจะอนุมัติ + บันทึกชื่อผู้อนุมัติ
+workforce-runner approve <plan-id> --registry registry/ --by <ชื่อ> --note "ตรวจแล้ว"
+
+# 4. ประวัติการรัน + สถิติ feedback ต่อ workflow (ป้อนกลับ miner)
+workforce-runner history --registry registry/
+workforce-runner feedback --registry registry/
+
+# 5. Credential vault — รับค่าทาง stdin (ไม่หลุดเข้า shell history)
+#    plan อ้างอิง credential ด้วยชื่อเท่านั้น — ค่าไม่ถูก log หรือ echo โดยเด็ดขาด
+workforce-runner vault store erp_prod          # แล้วพิมพ์ค่าตามด้วย Enter
+workforce-runner vault issue erp_prod --task task-001 --ttl 300
+workforce-runner vault list
+workforce-runner vault prune
+```
+
+กฎความปลอดภัยที่บังคับในโค้ด (ไม่ใช่แค่เอกสาร):
+
+- workflow ที่ไม่ approved → plan และ run ปฏิเสธทันที (exit 2)
+- high risk ต้องมี human approval record (ใคร/เมื่อไหร่/เหตุผล) — ไม่มีไม่รัน แม้แต่ dry-run
+- executor ตัวเดียวที่เปิดใช้คือ dry-run — เรียก browser-use/Playwright แล้วถูกปฏิเสธพร้อมเหตุผลว่าต้องอยู่หลัง sandboxed VM
+- vault: ไฟล์ 0600, grant ผูกกับ task + TTL, หมดอายุแล้ว resolve ไม่ได้, ค่าไม่ถูก echo หรือ log
+- ทุก execution ลง runs.jsonl; คำสั่ง feedback สรุปจำนวนรัน/สำเร็จต่อ workflow
+
+ตรวจครบวงจรเฟส 3 (mine → gate → approve → execute → vault → feedback):
+
+```
+python tools/e2e_phase3_demo.py
+```
+
+ต้องผ่าน 20 checks แล้ว exit 0
+
 ### การ build เป็น .exe (บน Windows)
 
 PyInstaller cross-compile จาก Linux ไม่ได้ — ให้รันสคริปต์ build บนเครื่อง Windows ที่มี Python 3.10+:
@@ -193,9 +236,14 @@ Details: [docs/architecture.md](docs/architecture.md)
       locale fallbacks; URLs sanitized before disk AND re-sanitized server-side
       (query/fragment/userinfo always stripped); enable with
       `capture_browser_url: true`. Live UIA validation pending Windows pilot
+- [x] Phase 3 — Automation runner (skeleton, dry-run): plan → risk
+      classification → human approval gate with audit trail → dry-run
+      executor writing runs.jsonl + per-workflow feedback stats; credential
+      vault with short-lived per-task grants (chmod 0600, values never
+      logged). The production executor (browser-use / Playwright in a
+      sandboxed VM) is intentionally not shipped yet
 - [ ] Phase 2 production store — PostgreSQL + MinIO for keyframe screenshots
-- [ ] Phase 3 — Automation runner: browser-use / Playwright in a sandboxed VM,
-      credential vault, human approval gate for risky actions
+- [ ] Phase 3 production executor — browser-use / Playwright in a sandboxed VM
 
 ### Try it without Windows (demo)
 
@@ -231,6 +279,22 @@ Mining is deterministic (session segmentation + step extraction). With
 set, `mine --llm` adds a Thai narrative per draft via any OpenAI-compatible
 endpoint; if the LLM is down the heuristic draft is kept. Only `approved`
 workflows may feed the phase-3 runner.
+
+### Runner side (phase 3 — skeleton)
+
+```bash
+workforce-runner plan <wf-id> --registry registry/     # refuses unapproved workflows
+workforce-runner run <plan-id> --registry registry/    # dry-run executor only
+workforce-runner approve|reject <plan-id> --by <name>  # human gate, audit trail
+workforce-runner history|feedback --registry registry/
+workforce-runner vault store|list|issue|prune          # stdin input, chmod 0600
+```
+
+Safety rules enforced in code: high-risk plans (submit/pay/send/delete/purchase/confirm — Thai keywords included) are blocked until a human approval record exists; the only shipped executor is `dry-run` (simulates actions, writes `runs.jsonl`); `browser-use` raises NotAvailableError until a sandboxed VM executor exists; credential vault grants are per-task with TTL and secrets are never logged or echoed.
+
+```bash
+python tools/e2e_phase3_demo.py   # phase 3: 20 checks, exit 0 = all passed
+```
 
 ### Building the Windows .exe
 

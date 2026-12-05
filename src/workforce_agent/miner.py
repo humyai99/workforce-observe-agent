@@ -41,7 +41,8 @@ def load_events(db_path, machine_id: str | None = None,
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     try:
-        q = "SELECT ts, machine_id, app, window_title, idle_sec FROM events"
+        q = ("SELECT ts, machine_id, app, window_title, idle_sec, url"
+             " FROM events")
         cond, params = [], []
         if machine_id:
             cond.append("machine_id = ?")
@@ -89,11 +90,14 @@ def extract_steps(session: list[dict]) -> list[dict]:
     for ev in session:
         app = ev["app"]
         title = ev.get("window_title", "")
+        url = ev.get("url")
         if steps and steps[-1]["app"] == app:
             st = steps[-1]
             st["count"] += 1
             st["last_ts"] = ev["ts"]
             st["titles"][title] += 1
+            if url:
+                st["urls"][url] += 1
         else:
             steps.append({
                 "app": app,
@@ -101,11 +105,13 @@ def extract_steps(session: list[dict]) -> list[dict]:
                 "last_ts": ev["ts"],
                 "count": 1,
                 "titles": Counter({title: 1}),
+                "urls": Counter({url: 1}) if url else Counter(),
             })
     for st in steps:
         dur = (_parse_ts(st["last_ts"]) - _parse_ts(st["first_ts"])).total_seconds()
         st["duration_sec"] = round(max(0.0, dur), 1)
         st["titles"] = dict(st["titles"].most_common(3))
+        st["urls"] = list(st["urls"].keys())[:2]  # top URLs for the runner plan
     return steps
 
 
@@ -137,6 +143,7 @@ def build_drafts(machine_id: str, sessions: list[list[dict]],
                     "order": n + 1,
                     "app": st["app"],
                     "titles": st["titles"],
+                    "urls": st["urls"],
                     "count": st["count"],
                     "duration_sec": st["duration_sec"],
                 }
@@ -277,6 +284,8 @@ def render_markdown(draft: dict) -> str:
 # ---------------------------------------------------------------- cli
 
 def cmd_mine(args) -> int:
+    from .server import init_db
+    init_db(args.db)  # idempotent: ensures schema + url-column migration
     events = load_events(args.db, args.machine)
     if not events:
         print(f"No events in {args.db}" + (f" for machine {args.machine}" if args.machine else ""))
