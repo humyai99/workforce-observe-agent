@@ -18,7 +18,8 @@ PAGE = ROOT / "tests" / "pages" / "po_form.html"
 
 def _job(tmp_path):
     text = (ROOT / "examples/data_entry/po_job.json").read_text(encoding="utf-8")
-    job = json.loads(text.replace("__PAGE__", str(PAGE)))
+    job = json.loads(text)
+    job["url"] = PAGE.as_uri()          # works on Windows paths too
     data = tmp_path / "rows.csv"
     shutil.copy(ROOT / "examples/data_entry/po_rows.csv", data)
     return job, data
