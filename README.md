@@ -287,7 +287,17 @@ Details: [docs/architecture.md](docs/architecture.md)
       app-sequence mining with gap tolerance, automatability scoring and
       non-redundant aggregation → `workforce-miner routines` (candidates
       only — humans still design and approve)
-- [ ] Phase 2 production store — PostgreSQL + MinIO for keyframe screenshots
+- [x] Phase 2 production store (events) — PostgreSQL backend via pg8000
+      (pure-Python, CPython 3.14-ready): `store.py` exposes SqliteStore +
+      PostgresStore behind one interface; run with
+      `workforce-server serve --backend postgres --pg-config <json>`. The
+      `machines` upsert is qualified for PostgreSQL; the secret lives in a
+      server-side JSON config (never in code, CLI args, or logs). Validated
+      end-to-end on Windows Server 2019 + PostgreSQL 17 (HTTP /ingest →
+      PostgreSQL → /stats + independent SQL cross-check); the SQLite path and
+      all existing callers (miner, tests, tools) are unchanged.
+- [ ] Phase 2 production store (screenshots) — MinIO object store for
+      keyframe screenshots from browser-automation runs
 
 ### Try it without Windows (demo)
 
