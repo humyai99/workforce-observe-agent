@@ -91,6 +91,7 @@ class WindowsActionSource:
         self._was_down = False
         self._focus = None          # (element dict, value hash, app, title)
         self._capture_url = capture_url
+        self._url_cache = (None, None)
 
     # -- helpers
     def _app_of(self, control) -> tuple[str, str]:
@@ -137,12 +138,17 @@ class WindowsActionSource:
     def _raw(self, kind, element, app, title) -> dict:
         raw = {"kind": kind, "app": app, "window_title": title, "element": element}
         if self._capture_url:
-            try:
-                url = self._capture_url(app)
-                if url:
-                    raw["url"] = url
-            except Exception:
-                pass
+            # reading the address bar walks the browser's UI tree (slow);
+            # reuse the last URL while the window title is unchanged
+            if self._url_cache[0] != (app, title):
+                url = None
+                try:
+                    url = self._capture_url(app)
+                except Exception:
+                    pass
+                self._url_cache = ((app, title), url)
+            if self._url_cache[1]:
+                raw["url"] = self._url_cache[1]
         return raw
 
     # -- main
@@ -150,8 +156,11 @@ class WindowsActionSource:
         out: list[dict] = []
         auto = self._auto
 
-        down = bool(self._user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
-        if down and not self._was_down:
+        state = self._user32.GetAsyncKeyState(VK_LBUTTON)
+        down = bool(state & 0x8000)
+        # bit 0 = "pressed since the last call": catches quick clicks that
+        # start and end while the previous poll was busy (slow UIA calls)
+        if (down and not self._was_down) or (state & 0x0001):
             try:
                 ctl = auto.ControlFromCursor()
                 if ctl is not None:
