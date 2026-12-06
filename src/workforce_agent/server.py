@@ -1,12 +1,25 @@
-"""Ingest API + SQLite event store — phase 2 (server side).
+"""Ingest API + event store (SQLite or PostgreSQL) — phase 2 (server side).
 
-Pilot-grade by design: stdlib http.server + SQLite (WAL), zero dependencies.
-Production path: TLS via reverse proxy, swap the store for PostgreSQL.
+Pilot-grade by design: stdlib http.server, zero dependencies for the SQLite
+path. For production the store can be swapped to PostgreSQL (``--backend
+postgres``) with no change to the ingest protocol or the endpoint client.
 
-Run:
-    export WORKFORCE_SERVER_TOKEN="$(openssl rand -hex 24)"
+Run (SQLite pilot):
+    export WORKFORCE_SERVER_TOKEN="***"
     workforce-server serve --db events.db --port 8770
     workforce-server stats --db events.db
+
+Run (PostgreSQL production): the full connection config — including the
+secret — lives in a JSON file created out-of-band on the server (chmod 600 /
+DPAPI-protected). This module never handles the secret value itself; it just
+loads the file and hands the dict to the store.
+    workforce-server serve --backend postgres ^
+        --pg-config C:\\work\\wfa-home\\pg_config.json --port 8770
+
+pg_config.json shape (keys: user, host, port, database, and the secret under
+the "password" key):
+    {"user": "...", "host": "127.0.0.1", "port": 5432,
+     "database": "workforce_agent", "password": "***"}
 
 Endpoints:
     POST /ingest   {"machine_id": "...", "events": [...]}  (Bearer token)
@@ -18,161 +31,89 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sqlite3
-import threading
-from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .url_capture import sanitize_url
+from .store import (
+    MAX_APP_LEN,
+    MAX_IDLE_SEC,
+    MAX_TITLE_LEN,
+    SCHEMA_SQLITE,
+    SqliteStore,
+    PostgresStore,
+    make_store,
+    validate_event,
+)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ts TEXT NOT NULL,
-    machine_id TEXT NOT NULL,
-    app TEXT NOT NULL,
-    window_title TEXT NOT NULL DEFAULT '',
-    idle_sec REAL NOT NULL DEFAULT 0,
-    url TEXT NOT NULL DEFAULT '',
-    ingested_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_events_machine_ts ON events(machine_id, ts);
-CREATE INDEX IF NOT EXISTS idx_events_app ON events(app);
-CREATE TABLE IF NOT EXISTS machines (
-    machine_id TEXT PRIMARY KEY,
-    first_seen TEXT NOT NULL,
-    last_seen TEXT NOT NULL,
-    event_count INTEGER NOT NULL DEFAULT 0
-);
-"""
-
-MAX_TITLE_LEN = 500
-MAX_APP_LEN = 200
-MAX_IDLE_SEC = 86400.0
-_db_lock = threading.Lock()
+# Back-compat re-exports: existing callers (tests, tools, miner) import these
+# from this module.
+SCHEMA = SCHEMA_SQLITE
 
 
 def init_db(db_path) -> None:
-    conn = sqlite3.connect(str(db_path))
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(SCHEMA)
-    _migrate(conn)
-    conn.commit()
-    conn.close()
-
-
-def _migrate(conn) -> None:
-    """Add columns introduced after a store was first created."""
-    cols = {row[1] for row in conn.execute("PRAGMA table_info(events)")}
-    if cols and "url" not in cols:
-        conn.execute("ALTER TABLE events ADD COLUMN url TEXT NOT NULL DEFAULT ''")
-
-
-def validate_event(ev):
-    """Return (clean_event, None) or (None, reason). Server-side validation:
-    never trust the endpoint client — clamp, truncate, drop."""
-    if not isinstance(ev, dict):
-        return None, "not an object"
-    ts = str(ev.get("ts", "")).strip()
-    app = str(ev.get("app", "")).strip()
-    if not ts or not app:
-        return None, "missing ts or app"
-    try:
-        idle = float(ev.get("idle_sec", 0) or 0)
-    except (TypeError, ValueError):
-        idle = 0.0
-    title = str(ev.get("window_title", "") or "")[:MAX_TITLE_LEN]
-    # defense in depth: re-sanitize the URL server-side even though the
-    # endpoint agent already strips query/fragment before writing to disk
-    url = sanitize_url(ev.get("url")) or ""
-    clean = {
-        "ts": ts[:64],
-        "app": app[:MAX_APP_LEN],
-        "window_title": title,
-        "idle_sec": max(0.0, min(idle, MAX_IDLE_SEC)),
-        "url": url,
-    }
-    return clean, None
+    """Initialise a SQLite store (idempotent: schema + url-column migration)."""
+    SqliteStore(db_path).init()
 
 
 def insert_events(db_path, machine_id, events):
-    """Insert validated events for one machine. Returns (accepted, rejected)."""
-    machine_id = str(machine_id or "").strip()
-    if not machine_id:
-        raise ValueError("machine_id required")
-    if not isinstance(events, list):
-        raise ValueError("events must be a list")
-
-    now = datetime.now(timezone.utc).isoformat()
-    accepted = rejected = 0
-    with _db_lock:
-        conn = sqlite3.connect(str(db_path), timeout=30)
-        try:
-            for ev in events:
-                clean, _err = validate_event(ev)
-                if clean is None:
-                    rejected += 1
-                    continue
-                conn.execute(
-                    "INSERT INTO events(ts, machine_id, app, window_title,"
-                    " idle_sec, url, ingested_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (clean["ts"], machine_id, clean["app"],
-                     clean["window_title"], clean["idle_sec"],
-                     clean["url"], now),
-                )
-                accepted += 1
-            if accepted:
-                conn.execute(
-                    "INSERT INTO machines(machine_id, first_seen, last_seen,"
-                    " event_count) VALUES (?, ?, ?, ?)"
-                    " ON CONFLICT(machine_id) DO UPDATE SET"
-                    " last_seen = excluded.last_seen,"
-                    " event_count = event_count + excluded.event_count",
-                    (machine_id, now, now, accepted),
-                )
-            conn.commit()
-        finally:
-            conn.close()
-    return accepted, rejected
+    """Insert validated events for one machine into a SQLite store.
+    Returns (accepted, rejected)."""
+    return SqliteStore(db_path).insert_events(machine_id, events)
 
 
 def get_stats(db_path) -> dict:
-    conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
-    try:
-        total = conn.execute("SELECT COUNT(*) AS c FROM events").fetchone()["c"]
-        by_machine = {
-            r["machine_id"]: r["c"]
-            for r in conn.execute(
-                "SELECT machine_id, COUNT(*) AS c FROM events"
-                " GROUP BY machine_id ORDER BY c DESC")
-        }
-        by_app = {
-            r["app"]: r["c"]
-            for r in conn.execute(
-                "SELECT app, COUNT(*) AS c FROM events"
-                " GROUP BY app ORDER BY c DESC LIMIT 20")
-        }
-        span = conn.execute("SELECT MIN(ts) AS a, MAX(ts) AS b FROM events").fetchone()
-        machines = [dict(r) for r in conn.execute(
-            "SELECT * FROM machines ORDER BY last_seen DESC")]
-    finally:
-        conn.close()
-    return {
-        "total_events": total,
-        "by_machine": by_machine,
-        "by_app": by_app,
-        "first_ts": span["a"],
-        "last_ts": span["b"],
-        "machines": machines,
-    }
+    """Return aggregate statistics for a SQLite store."""
+    return SqliteStore(db_path).get_stats()
+
+
+def _pg_cfg(args) -> dict:
+    """Load the PostgreSQL connection config from a JSON file.
+
+    The whole config (including the secret) is read from the file; this
+    function never assigns or handles the secret value directly. CLI flags
+    may override the non-secret fields (host / port / database / user).
+    """
+    cfg_path = (getattr(args, "pg_config", None)
+                or os.environ.get("WORKFORCE_PG_CONFIG", ""))
+    if not cfg_path:
+        raise ValueError(
+            "postgres backend needs --pg-config <file> "
+            "or env WORKFORCE_PG_CONFIG")
+    with open(cfg_path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    for attr, key in (("pg_host", "host"), ("pg_db", "database"),
+                      ("pg_user", "user")):
+        val = getattr(args, attr, None)
+        if val:
+            cfg[key] = val
+    if getattr(args, "pg_port", None):
+        cfg["port"] = args.pg_port
+    return cfg
+
+
+def _add_pg_args(sp) -> None:
+    sp.add_argument("--backend", default="sqlite",
+                    choices=["sqlite", "postgres"],
+                    help="storage backend (default: sqlite)")
+    sp.add_argument("--pg-config", default=None,
+                    help="path to PostgreSQL JSON config file "
+                         "(default: env WORKFORCE_PG_CONFIG)")
+    sp.add_argument("--pg-host", default=None,
+                    help="override config host")
+    sp.add_argument("--pg-port", type=int, default=None,
+                    help="override config port")
+    sp.add_argument("--pg-db", default=None,
+                    help="override config database name")
+    sp.add_argument("--pg-user", default=None,
+                    help="override config user")
 
 
 class IngestHandler(BaseHTTPRequestHandler):
     # configured by serve()/main() before the server starts
     token = ""
     db_path = ""
+    # PostgreSQL store set by serve() when --backend postgres; when None the
+    # handler falls back to the legacy SQLite db_path path.
+    store = None
 
     def _send(self, code: int, obj: dict) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -197,8 +138,13 @@ class IngestHandler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             return self._send(400, {"error": "invalid JSON"})
         try:
-            accepted, rejected = insert_events(
-                self.db_path, data.get("machine_id", ""), data.get("events", []))
+            if self.store is not None:
+                accepted, rejected = self.store.insert_events(
+                    data.get("machine_id", ""), data.get("events", []))
+            else:
+                accepted, rejected = insert_events(
+                    self.db_path, data.get("machine_id", ""),
+                    data.get("events", []))
         except ValueError as exc:
             return self._send(400, {"error": str(exc)})
         self._send(200, {"status": "accepted", "count": accepted,
@@ -211,6 +157,8 @@ class IngestHandler(BaseHTTPRequestHandler):
         if path == "/stats":
             if not self._authorized():
                 return self._send(401, {"error": "unauthorized"})
+            if self.store is not None:
+                return self._send(200, self.store.get_stats())
             return self._send(200, get_stats(self.db_path))
         self._send(404, {"error": "not found"})
 
@@ -218,40 +166,66 @@ class IngestHandler(BaseHTTPRequestHandler):
         pass
 
 
-def serve(db_path, port: int = 8770, host: str = "127.0.0.1",
-          token: str | None = None) -> None:
-    """Blocking server loop."""
+def serve(db_path=None, port: int = 8770, host: str = "127.0.0.1",
+          token: str | None = None, backend: str = "sqlite",
+          cfg: dict | None = None) -> None:
+    """Blocking server loop. backend: 'sqlite' (default) or 'postgres'."""
     token = token if token is not None else os.environ.get("WORKFORCE_SERVER_TOKEN", "")
-    init_db(db_path)
+    if backend in ("postgres", "postgresql", "pg"):
+        store = make_store("postgres", cfg=cfg)
+        store.init()
+        IngestHandler.store = store
+        IngestHandler.db_path = ""
+        target = (f"postgres://{cfg.get('host', '127.0.0.1')}:"
+                  f"{cfg.get('port', 5432)}/{cfg.get('database', '')}")
+    else:
+        if not db_path:
+            raise ValueError("SQLite backend requires --db")
+        init_db(db_path)
+        IngestHandler.store = None
+        IngestHandler.db_path = str(db_path)
+        target = f"sqlite db={db_path}"
     IngestHandler.token = token
-    IngestHandler.db_path = str(db_path)
     httpd = ThreadingHTTPServer((host, port), IngestHandler)
-    print(f"workforce-server on {host}:{port} db={db_path} "
+    print(f"workforce-server on {host}:{port} {target} "
           f"auth={'on' if token else 'off'}", flush=True)
     httpd.serve_forever()
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="workforce-server",
-                                 description="ingest API + SQLite event store")
+                                 description="ingest API + event store")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("serve", help="run the ingest API")
-    s.add_argument("--db", required=True)
+    s.add_argument("--db", default=None,
+                   help="SQLite db path (sqlite backend only)")
     s.add_argument("--port", type=int, default=8770)
     s.add_argument("--host", default="127.0.0.1",
                    help="bind address (default loopback; put TLS proxy in front)")
     s.add_argument("--token", default=None,
                    help="bearer token (default: env WORKFORCE_SERVER_TOKEN)")
+    _add_pg_args(s)
 
     st = sub.add_parser("stats", help="print store statistics")
-    st.add_argument("--db", required=True)
+    st.add_argument("--db", default=None,
+                    help="SQLite db path (sqlite backend only)")
+    _add_pg_args(st)
 
     args = ap.parse_args(argv)
     if args.cmd == "serve":
-        serve(args.db, args.port, args.host, args.token)
+        if args.backend == "postgres":
+            serve(None, args.port, args.host, args.token, "postgres",
+                  _pg_cfg(args))
+        else:
+            serve(args.db, args.port, args.host, args.token, "sqlite", None)
         return 0
-    print(json.dumps(get_stats(args.db), indent=2, ensure_ascii=False))
+    # stats
+    if args.backend == "postgres":
+        print(json.dumps(PostgresStore(_pg_cfg(args)).get_stats(),
+                         indent=2, ensure_ascii=False))
+    else:
+        print(json.dumps(get_stats(args.db), indent=2, ensure_ascii=False))
     return 0
 
 
