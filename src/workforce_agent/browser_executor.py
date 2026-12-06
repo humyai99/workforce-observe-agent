@@ -316,9 +316,20 @@ class PlaywrightExecutor:
                 raise ValueError(f"{kind} action requires 'selector'")
             value, detail = self._resolve_field_text(act)
             page = self._ensure_page()
-            page.fill(sel, value, timeout=self.timeout_ms)
-            rec["result"] = "ok"
-            rec["detail"] = detail
+            delay_ms = act.get("delay_ms")
+            if (isinstance(delay_ms, (int, float))
+                    and not isinstance(delay_ms, bool) and delay_ms > 0):
+                # visible typing (demo/video): keystroke-by-keystroke input
+                # instead of an instant fill — slower, but shows the data
+                # entry happening on screen and in the recording
+                page.type(sel, value, delay=float(delay_ms),
+                          timeout=self.timeout_ms)
+                rec["result"] = "ok"
+                rec["detail"] = f"{detail} (typed visibly, {delay_ms}ms/char)"
+            else:
+                page.fill(sel, value, timeout=self.timeout_ms)
+                rec["result"] = "ok"
+                rec["detail"] = detail
         elif kind == "select":
             sel = act.get("selector")
             val = act.get("value")

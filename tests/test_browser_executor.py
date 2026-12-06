@@ -27,6 +27,7 @@ class FakePage:
         self.url = "about:blank"
         self.clicks: list[str] = []
         self.fills: list[tuple[str, str]] = []
+        self.typed: list[tuple[str, str, float]] = []
         self.selects: list[tuple[str, str]] = []
         self.evaluated: list[str] = []
         self.eval_result = (eval_result if eval_result is not None
@@ -47,6 +48,9 @@ class FakePage:
 
     def fill(self, selector, value, timeout=None):
         self.fills.append((selector, value))
+
+    def type(self, selector, text, delay=0, timeout=None):
+        self.typed.append((selector, text, delay))
 
     def select_option(self, selector, value, timeout=None):
         self.selects.append((selector, value))
@@ -295,6 +299,22 @@ def test_click_type_fill_select_actions(tmp_path):
     assert page.fills == [("#user", "operator1"), ("#note", "hello")]
     assert page.selects == [("#company", "siphya")]
     assert "filled literal text" in run["actions"][1]["detail"]
+
+
+def test_fill_delay_ms_types_visibly(tmp_path):
+    page = FakePage()
+    ex = PlaywrightExecutor(launcher=lambda h, kw: (page, lambda: None))
+    plan = make_plan([
+        {"order": 1, "kind": "fill", "app": "chrome.exe",
+         "selector": "#user", "text": "operator1", "delay_ms": 120},
+        {"order": 1, "kind": "fill", "app": "chrome.exe",
+         "selector": "#fast", "text": "quick"},
+    ])
+    run = ex.execute(plan, runs_path(tmp_path / "registry"))
+    assert run["status"] == "completed"
+    assert page.typed == [("#user", "operator1", 120.0)]
+    assert page.fills == [("#fast", "quick")]
+    assert "typed visibly, 120ms/char" in run["actions"][0]["detail"]
 
 
 def test_credential_resolved_from_vault_never_logged(tmp_path):
